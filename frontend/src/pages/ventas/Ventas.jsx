@@ -3,6 +3,7 @@ import { API_URL as API } from "../../config/api";
 import LoadingContent from "../../components/LoadingContent";
 import { getToken } from "../../services/auth";
 import AvisoDeudaCliente from "./AvisoDeudaCliente";
+import BorrarBorradorDialog from "./BorrarBorradorDialog";
 import { calcularPrecioItem, calcularSubtotalVenta, normalizarAumento, obtenerPrecioAplicado, redondearMonto } from "./preciosVenta";
 
 const VENTA_DRAFT_STORAGE_KEY = "ventas:borrador:v1";
@@ -119,6 +120,7 @@ export default function Ventas({ onAbrirCuentaCorriente }) {
     ventaTieneDatos(borradorInicialRef.current),
   );
   const [confirmandoVenta, setConfirmandoVenta] = useState(false);
+  const [confirmacionBorradorAbierta, setConfirmacionBorradorAbierta] = useState(false);
   const [resultadoVarianteIds, setResultadoVarianteIds] = useState([]);
   const [buscandoVariantes, setBuscandoVariantes] = useState(false);
   const [editandoPrecio, setEditandoPrecio] = useState(null);
@@ -304,14 +306,9 @@ export default function Ventas({ onAbrirCuentaCorriente }) {
 
   function confirmarLimpiezaBorrador() {
     if (confirmandoVenta) return;
-
-    const confirmar = window.confirm(
-      "¿Querés borrar el pedido en curso? Se eliminarán todos los productos y datos cargados. Esta acción no se puede deshacer.",
-    );
-
-    if (!confirmar) return;
-
+    setConfirmacionBorradorAbierta(false);
     limpiarBorradorVenta();
+    buscadorRef.current?.focus();
   }
 
   function limpiarBorradorVenta() {
@@ -666,13 +663,21 @@ export default function Ventas({ onAbrirCuentaCorriente }) {
           </span>
           <button
             style={styles.btnSecundario}
-            onClick={confirmarLimpiezaBorrador}
+            onClick={() => setConfirmacionBorradorAbierta(true)}
             disabled={confirmandoVenta}
             type="button"
           >
             Limpiar borrador
           </button>
         </div>
+      )}
+
+      {confirmacionBorradorAbierta && (
+        <BorrarBorradorDialog
+          onCancelar={() => setConfirmacionBorradorAbierta(false)}
+          onConfirmar={confirmarLimpiezaBorrador}
+          deshabilitado={confirmandoVenta}
+        />
       )}
 
       <div style={styles.bloque}>
