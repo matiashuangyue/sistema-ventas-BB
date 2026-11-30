@@ -302,6 +302,18 @@ export default function Ventas({ onAbrirCuentaCorriente }) {
     return () => clearTimeout(timeout);
   }, [busqueda]);
 
+  function confirmarLimpiezaBorrador() {
+    if (confirmandoVenta) return;
+
+    const confirmar = window.confirm(
+      "¿Querés borrar el pedido en curso? Se eliminarán todos los productos y datos cargados. Esta acción no se puede deshacer.",
+    );
+
+    if (!confirmar) return;
+
+    limpiarBorradorVenta();
+  }
+
   function limpiarBorradorVenta() {
     localStorage.removeItem(VENTA_DRAFT_STORAGE_KEY);
     setBusqueda("");
@@ -654,7 +666,7 @@ export default function Ventas({ onAbrirCuentaCorriente }) {
           </span>
           <button
             style={styles.btnSecundario}
-            onClick={limpiarBorradorVenta}
+            onClick={confirmarLimpiezaBorrador}
             disabled={confirmandoVenta}
             type="button"
           >
