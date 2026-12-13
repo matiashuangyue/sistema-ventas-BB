@@ -4,10 +4,12 @@ import LoadingContent from "../../components/LoadingContent";
 import { getToken } from "../../services/auth";
 
 const VARIANTES_PAGE_SIZE = 25;
+const VARIANTES_PDF_PAGE_SIZE = 100;
 
 export default function Productos() {
   const token = getToken();
   const filtrosInicializadosRef = useRef(false);
+  const dialogoExportarRef = useRef(null);
 
   const [variantes, setVariantes] = useState([]);
   const [productosBase, setProductosBase] = useState([]);
@@ -21,6 +23,8 @@ export default function Productos() {
 
   const [busqueda, setBusqueda] = useState("");
   const [productoFiltroId, setProductoFiltroId] = useState("");
+  const [listaPrecioExportarId, setListaPrecioExportarId] = useState("");
+  const [errorExportacion, setErrorExportacion] = useState("");
 
   const [stockModalOpen, setStockModalOpen] = useState(false);
   const [varianteSeleccionada, setVarianteSeleccionada] = useState(null);
@@ -122,16 +126,10 @@ export default function Productos() {
     };
   }
 
-  async function cargarVariantes({
-    page = paginaVariantes,
-    search = busqueda,
-    productoId = productoFiltroId,
-    mostrarCarga = true,
-  } = {}) {
-    const paginaObjetivo = Math.max(1, Number(page) || 1);
+  async function obtenerPaginaVariantes({ page, limit, search, productoId }) {
     const params = new URLSearchParams({
-      page: String(paginaObjetivo),
-      limit: String(VARIANTES_PAGE_SIZE),
+      page: String(page),
+      limit: String(limit),
     });
     const texto = search.trim();
 
@@ -143,18 +141,30 @@ export default function Productos() {
       params.set("productoId", productoId);
     }
 
+    const res = await fetch(`${API}/variantes?${params.toString()}`);
+    const data = await handleResponse(res, "Error cargando productos");
+    return normalizarRespuestaVariantes(data, page, limit);
+  }
+
+  async function cargarVariantes({
+    page = paginaVariantes,
+    search = busqueda,
+    productoId = productoFiltroId,
+    mostrarCarga = true,
+  } = {}) {
+    const paginaObjetivo = Math.max(1, Number(page) || 1);
+
     try {
       if (mostrarCarga) {
         setCargandoVariantes(true);
       }
 
-      const res = await fetch(`${API}/variantes?${params.toString()}`);
-      const data = await handleResponse(res, "Error cargando productos");
-      const respuesta = normalizarRespuestaVariantes(
-        data,
-        paginaObjetivo,
-        VARIANTES_PAGE_SIZE,
-      );
+      const respuesta = await obtenerPaginaVariantes({
+        page: paginaObjetivo,
+        limit: VARIANTES_PAGE_SIZE,
+        search,
+        productoId,
+      });
 
       if (
         respuesta.total > 0 &&
@@ -277,12 +287,16 @@ export default function Productos() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [busqueda, productoFiltroId, catalogoInicialListo]);
 
+  async function obtenerListasPrecio() {
+    const res = await fetch(`${API}/listas-precio`);
+    const data = await handleResponse(res, "Error cargando listas de precio");
+    setListasPrecio(data);
+    return data;
+  }
+
   async function cargarListasPrecio() {
     try {
-      const res = await fetch(`${API}/listas-precio`);
-      const data = await handleResponse(res, "Error cargando listas de precio");
-      setListasPrecio(data);
-      return data;
+      return await obtenerListasPrecio();
     } catch (error) {
       console.error(error);
       alert(error.message);
@@ -332,6 +346,62 @@ export default function Productos() {
       page: nuevaPagina,
       search: busqueda,
       productoId: productoFiltroId,
+    });
+  }
+
+  async function abrirDialogoExportar() {
+    setListaPrecioExportarId("");
+    setErrorExportacion("");
+    dialogoExportarRef.current.showModal();
+
+    await ejecutarConCarga("cargarListasExportacion", async () => {
+      try {
+        await obtenerListasPrecio();
+      } catch (error) {
+        console.error(error);
+        setListasPrecio([]);
+        setErrorExportacion("No se pudieron cargar las listas de precios. Podés exportar el catálogo sin precios.");
+      }
+    });
+  }
+
+  function cerrarDialogoExportar() {
+    if (!accionActiva("exportarProductos")) dialogoExportarRef.current.close();
+  }
+
+  async function exportarProductos(event) {
+    event.preventDefault();
+
+    await ejecutarConCarga("exportarProductos", async () => {
+      setErrorExportacion("");
+
+      try {
+        const filtros = {
+          limit: VARIANTES_PDF_PAGE_SIZE,
+          search: busqueda,
+          productoId: productoFiltroId,
+        };
+        const primeraPagina = await obtenerPaginaVariantes({ ...filtros, page: 1 });
+        const variantesExportacion = [...primeraPagina.items];
+
+        for (let page = 2; page <= primeraPagina.totalPages; page += 1) {
+          const { items } = await obtenerPaginaVariantes({ ...filtros, page });
+          variantesExportacion.push(...items);
+        }
+
+        if (!variantesExportacion.length) {
+          setErrorExportacion("No hay productos que coincidan con los filtros.");
+          return;
+        }
+
+        const listaPrecio = listasPrecio.find((lista) => lista.activa && String(lista.id) === listaPrecioExportarId);
+        const { descargarPdfProductos } = await import("./pdfProductos.js");
+        await descargarPdfProductos(variantesExportacion, listaPrecio);
+        dialogoExportarRef.current?.close();
+      } catch (error) {
+        console.error(error);
+        setErrorExportacion("No se pudo descargar el PDF. Volvé a intentarlo.");
+      }
     });
   }
 
@@ -823,6 +893,15 @@ export default function Productos() {
 
         <div style={styles.headerActions}>
           <button
+            type="button"
+            style={styles.btnSecundario}
+            onClick={abrirDialogoExportar}
+            disabled={hayAccionEnCurso || !catalogoInicialListo}
+          >
+            Exportar PDF
+          </button>
+
+          <button
             style={styles.btnSecundario}
             onClick={abrirModalPrecioProducto}
             disabled={hayAccionEnCurso}
@@ -1022,6 +1101,51 @@ export default function Productos() {
           </div>
         )}
       </div>
+
+      <dialog
+        ref={dialogoExportarRef}
+        style={styles.dialogoExportar}
+        aria-labelledby="exportar-productos-titulo"
+        onCancel={(event) => {
+          event.preventDefault();
+          cerrarDialogoExportar();
+        }}
+      >
+        <form style={styles.formularioExportar} onSubmit={exportarProductos}>
+          <h3 id="exportar-productos-titulo" style={styles.modalTitle}>Exportar productos a PDF</h3>
+          <p style={styles.ayudaExportar}>Se incluirán todas las variantes que coincidan con los filtros.</p>
+          <label>
+            <span style={styles.label}>Lista de precios</span>
+            <select
+              style={styles.input}
+              value={listaPrecioExportarId}
+              onChange={(event) => setListaPrecioExportarId(event.target.value)}
+              disabled={Boolean(accionEnCurso)}
+            >
+              <option value="">Catálogo sin precios</option>
+              {listasPrecio.filter((lista) => lista.activa).map((lista) => (
+                <option key={lista.id} value={lista.id}>{lista.nombre}</option>
+              ))}
+            </select>
+          </label>
+          {errorExportacion && <p role="alert" style={styles.errorExportacion}>{errorExportacion}</p>}
+          <div style={styles.modalActions}>
+            <button
+              type="button"
+              style={styles.btnSecundario}
+              onClick={cerrarDialogoExportar}
+              disabled={accionActiva("exportarProductos")}
+            >
+              Cancelar
+            </button>
+            <button type="submit" style={styles.btnNuevo} disabled={Boolean(accionEnCurso)}>
+              {accionActiva("cargarListasExportacion")
+                ? contenidoCarga("cargarListasExportacion", "Cargando listas...", "Descargar PDF")
+                : contenidoCarga("exportarProductos", "Generando PDF...", "Descargar PDF")}
+            </button>
+          </div>
+        </form>
+      </dialog>
 
       {stockModalOpen && (
         <>
@@ -1841,6 +1965,31 @@ const styles = {
     justifyContent: "flex-end",
     gap: 8,
     flexWrap: "wrap",
+  },
+  dialogoExportar: {
+    width: "min(420px, calc(100vw - 24px))",
+    boxSizing: "border-box",
+    background: "var(--surface)",
+    color: "var(--text)",
+    border: "1px solid var(--border)",
+    borderRadius: 14,
+    padding: 20,
+    boxShadow: "var(--shadow-lg)",
+  },
+  formularioExportar: {
+    display: "flex",
+    flexDirection: "column",
+    gap: 14,
+  },
+  ayudaExportar: {
+    margin: 0,
+    color: "var(--text-muted)",
+    fontSize: 14,
+  },
+  errorExportacion: {
+    margin: 0,
+    color: "var(--danger)",
+    fontSize: 14,
   },
   productForm: {
     display: "flex",
