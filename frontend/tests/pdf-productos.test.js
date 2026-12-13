@@ -19,7 +19,7 @@ test("la lista de precios conserva sus escalas y omite el stock y las demás lis
   const fueraDeLista = { ...variante, nombre: "Naranja", precios: [variante.precios[2]] };
   const otroProducto = { ...variante, nombre: "Lavanda", producto: { id: 2, nombre: "Perfume textil" } };
   const fecha = new Date("2026-12-13T02:00:00Z");
-  const contenido = crearPdfProductos([fueraDeLista, otroProducto, variante], lista, fecha).output();
+  const contenido = crearPdfProductos([fueraDeLista, otroProducto, variante], { listaPrecio: lista, fecha }).output();
 
   assert.ok(contenido.startsWith("%PDF-"));
   for (const texto of ["Minorista", "12/12/2026", "Jabón líquido · Limpieza", "Limón", "Naranja", "Consultar"]) {
@@ -37,6 +37,29 @@ test("la lista de precios conserva sus escalas y omite el stock y las demás lis
   assert.ok(primeraEscala >= 0);
   assert.ok(contenido.indexOf("($ 1.199,00)") > primeraEscala);
   assert.doesNotMatch(contenido, /98765[12]|987\.653,25|\(Stock\)/);
+});
+
+test("el catálogo con precios combina las escalas de cualquier lista por variante", () => {
+  const varianteConDuplicado = {
+    ...variante,
+    precios: [
+      ...variante.precios,
+      { listaPrecioId: 3, cantidadMinima: 1, precio: 1234.5 },
+      { listaPrecioId: 3, cantidadMinima: 6, precio: 999 },
+    ],
+  };
+  const varianteDeOtraLista = {
+    ...variante,
+    nombre: "Naranja",
+    precios: [{ listaPrecioId: 3, cantidadMinima: 6, precio: 1250 }],
+  };
+  const sinPrecio = { ...variante, nombre: "Pomelo", precios: [] };
+  const contenido = crearPdfProductos([varianteConDuplicado, varianteDeOtraLista, sinPrecio], { conPrecios: true }).output();
+
+  assert.match(contenido, /\(Catálogo con precios\)/);
+  assert.equal(contenido.match(/\(\$ 1\.234,50\)/g)?.length, 1);
+  assert.match(contenido, /\(Limón\)[\s\S]*\(\$ 1\.234,50\)[\s\S]*\(\$ 987\.653,25\)[\s\S]*\(\$ 999,00\)[\s\S]*\(\$ 1\.199,00\)/);
+  assert.match(contenido, /\(Naranja\)[\s\S]*\(\$ 1\.250,00\)[\s\S]*\(Pomelo\)[\s\S]*\(Consultar\)/);
 });
 
 test("el catálogo sin precios conserva todas sus variantes y repite los encabezados", () => {

@@ -15,8 +15,27 @@ const FORMATO_PRECIO = new Intl.NumberFormat("es-AR", {
   maximumFractionDigits: 2,
 });
 
-export function crearPdfProductos(variantes, listaPrecio, fecha = new Date()) {
-  const titulo = listaPrecio ? "Lista de precios" : "Catálogo de productos";
+function obtenerEscalasPdf(variante, listaPrecio) {
+  const escalas = (variante.precios ?? [])
+    .filter((escala) => (
+      escala.cantidadMinima > 0 &&
+      escala.precio != null &&
+      (!listaPrecio || escala.listaPrecioId === listaPrecio.id)
+    ))
+    .sort((a, b) => a.cantidadMinima - b.cantidadMinima || a.precio - b.precio);
+
+  if (listaPrecio) return escalas;
+
+  const escalasUnicas = new Map(escalas.map((escala) => [
+    `${escala.cantidadMinima}:${escala.precio}`,
+    escala,
+  ]));
+  return [...escalasUnicas.values()];
+}
+
+export function crearPdfProductos(variantes, { listaPrecio, conPrecios, fecha = new Date() } = {}) {
+  const mostrarPrecios = Boolean(listaPrecio || conPrecios);
+  const titulo = listaPrecio ? "Lista de precios" : conPrecios ? "Catálogo con precios" : "Catálogo de productos";
   const fechaTexto = FORMATO_FECHA.format(fecha);
   const doc = new jsPDF({ unit: "mm", format: "a4" });
   const ancho = doc.internal.pageSize.getWidth();
@@ -49,11 +68,11 @@ export function crearPdfProductos(variantes, listaPrecio, fecha = new Date()) {
     const encabezado = [producto.nombre, producto.categoria].filter(Boolean).join(" · ").normalize();
     const cabecera = [[{
       content: encabezado,
-      colSpan: listaPrecio ? 3 : 1,
+      colSpan: mostrarPrecios ? 3 : 1,
       styles: { fontSize: 11 },
     }]];
 
-    if (listaPrecio) cabecera.push(["Variante", "Pedido mínimo", "Precio unitario (ARS)"]);
+    if (mostrarPrecios) cabecera.push(["Variante", "Pedido mínimo", "Precio unitario (ARS)"]);
 
     autoTable(doc, {
       startY: inicioGrupo,
@@ -64,12 +83,9 @@ export function crearPdfProductos(variantes, listaPrecio, fecha = new Date()) {
       head: cabecera,
       body: variantesProducto.map((variante) => {
         const nombre = variante.nombre.normalize();
-        if (!listaPrecio) return [nombre];
+        if (!mostrarPrecios) return [nombre];
 
-        const escalas = (variante.precios ?? [])
-          .filter((escala) => escala.listaPrecioId === listaPrecio.id && escala.cantidadMinima > 0 && escala.precio != null)
-          .sort((a, b) => a.cantidadMinima - b.cantidadMinima);
-
+        const escalas = obtenerEscalasPdf(variante, listaPrecio);
         if (!escalas.length) return [nombre, "-", "Consultar"];
 
         return [
@@ -87,7 +103,7 @@ export function crearPdfProductos(variantes, listaPrecio, fecha = new Date()) {
       },
       headStyles: { fillColor: [30, 64, 128], textColor: 255 },
       alternateRowStyles: { fillColor: [241, 245, 249] },
-      columnStyles: listaPrecio
+      columnStyles: mostrarPrecios
         ? {
             0: { cellWidth: anchoTabla - 75 },
             1: { cellWidth: 32, halign: "right" },
@@ -140,10 +156,10 @@ export function crearPdfProductos(variantes, listaPrecio, fecha = new Date()) {
   return doc;
 }
 
-export async function descargarPdfProductos(variantes, listaPrecio) {
+export async function descargarPdfProductos(variantes, { listaPrecio, conPrecios } = {}) {
   const fecha = new Date();
   const fechaArchivo = FORMATO_FECHA.format(fecha).replaceAll("/", "-");
-  const nombre = listaPrecio ? "lista-de-precios" : "catalogo-de-productos";
-  const doc = crearPdfProductos(variantes, listaPrecio, fecha);
+  const nombre = listaPrecio ? "lista-de-precios" : conPrecios ? "catalogo-con-precios" : "catalogo-de-productos";
+  const doc = crearPdfProductos(variantes, { listaPrecio, conPrecios, fecha });
   await doc.save(`${nombre}-${fechaArchivo}.pdf`, { returnPromise: true });
 }

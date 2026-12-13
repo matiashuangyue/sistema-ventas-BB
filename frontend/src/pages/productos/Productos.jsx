@@ -5,6 +5,7 @@ import { getToken } from "../../services/auth";
 
 const VARIANTES_PAGE_SIZE = 25;
 const VARIANTES_PDF_PAGE_SIZE = 100;
+const CATALOGO_CON_PRECIOS = "con-precios";
 
 export default function Productos() {
   const token = getToken();
@@ -23,7 +24,7 @@ export default function Productos() {
 
   const [busqueda, setBusqueda] = useState("");
   const [productoFiltroId, setProductoFiltroId] = useState("");
-  const [listaPrecioExportarId, setListaPrecioExportarId] = useState("");
+  const [formatoExportacion, setFormatoExportacion] = useState("");
   const [errorExportacion, setErrorExportacion] = useState("");
 
   const [stockModalOpen, setStockModalOpen] = useState(false);
@@ -350,7 +351,7 @@ export default function Productos() {
   }
 
   async function abrirDialogoExportar() {
-    setListaPrecioExportarId("");
+    setFormatoExportacion("");
     setErrorExportacion("");
     dialogoExportarRef.current.showModal();
 
@@ -360,7 +361,7 @@ export default function Productos() {
       } catch (error) {
         console.error(error);
         setListasPrecio([]);
-        setErrorExportacion("No se pudieron cargar las listas de precios. Podés exportar el catálogo sin precios.");
+        setErrorExportacion("No se pudieron cargar las listas individuales. Podés exportar el catálogo con o sin precios.");
       }
     });
   }
@@ -394,9 +395,12 @@ export default function Productos() {
           return;
         }
 
-        const listaPrecio = listasPrecio.find((lista) => lista.activa && String(lista.id) === listaPrecioExportarId);
+        const listaPrecio = listasPrecio.find((lista) => lista.activa && String(lista.id) === formatoExportacion);
         const { descargarPdfProductos } = await import("./pdfProductos.js");
-        await descargarPdfProductos(variantesExportacion, listaPrecio);
+        await descargarPdfProductos(variantesExportacion, {
+          listaPrecio,
+          conPrecios: formatoExportacion === CATALOGO_CON_PRECIOS,
+        });
         dialogoExportarRef.current?.close();
       } catch (error) {
         console.error(error);
@@ -1115,14 +1119,15 @@ export default function Productos() {
           <h3 id="exportar-productos-titulo" style={styles.modalTitle}>Exportar productos a PDF</h3>
           <p style={styles.ayudaExportar}>Se incluirán todas las variantes que coincidan con los filtros.</p>
           <label>
-            <span style={styles.label}>Lista de precios</span>
+            <span style={styles.label}>Formato del PDF</span>
             <select
               style={styles.input}
-              value={listaPrecioExportarId}
-              onChange={(event) => setListaPrecioExportarId(event.target.value)}
+              value={formatoExportacion}
+              onChange={(event) => setFormatoExportacion(event.target.value)}
               disabled={Boolean(accionEnCurso)}
             >
               <option value="">Catálogo sin precios</option>
+              <option value={CATALOGO_CON_PRECIOS}>Catálogo con precios</option>
               {listasPrecio.filter((lista) => lista.activa).map((lista) => (
                 <option key={lista.id} value={lista.id}>{lista.nombre}</option>
               ))}
