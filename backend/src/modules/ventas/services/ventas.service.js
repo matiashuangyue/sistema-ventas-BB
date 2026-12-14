@@ -282,7 +282,7 @@ async function actualizarVenta(id, dto) {
   }
 }
 
-async function crearVenta(dto) {
+async function crearVenta(dto, usuarioId = null) {
   logger.info(
     `Se inicia la creacion de venta para cliente ${dto.clienteId || "consumidor final"} con ${dto.items.length} items`,
   );
@@ -327,6 +327,7 @@ async function crearVenta(dto) {
 
       const nuevaVenta = await ventasRepository.createVenta(tx, {
         clienteId: dto.clienteId,
+        usuarioId,
         subtotal: 0,
         descuento: dto.descuento,
         total: 0,
@@ -461,28 +462,33 @@ async function crearVenta(dto) {
   return ventaFinal;
 }
 
-async function listarVentas() {
+function ventasDelUsuario(usuarioId) {
+  return usuarioId == null ? {} : { usuarioId };
+}
+
+async function listarVentas(usuarioId) {
   logger.info("Se inicia el listado de ventas");
 
-  const ventas = await ventasRepository.findVentas();
+  const ventas = await ventasRepository.findVentas(ventasDelUsuario(usuarioId));
 
   logger.info(`Listado de ventas finalizado con ${ventas.length} registros`);
 
   return ventas;
 }
 
-function crearWhereHistorial(dto) {
-  const where = {};
+function crearWhereHistorial(dto, usuarioId) {
+  const where = ventasDelUsuario(usuarioId);
 
   if (dto.desde || dto.hasta) {
+    const zonaHoraria = usuarioId == null ? "Z" : "-03:00";
     where.fecha = {};
 
     if (dto.desde) {
-      where.fecha.gte = new Date(`${dto.desde}T00:00:00.000Z`);
+      where.fecha.gte = new Date(`${dto.desde}T00:00:00.000${zonaHoraria}`);
     }
 
     if (dto.hasta) {
-      where.fecha.lte = new Date(`${dto.hasta}T23:59:59.999Z`);
+      where.fecha.lte = new Date(`${dto.hasta}T23:59:59.999${zonaHoraria}`);
     }
   }
 
@@ -522,52 +528,33 @@ function mapHistorialVenta(venta) {
   };
 }
 
-async function obtenerHistorial(dto) {
+async function obtenerHistorial(dto, usuarioId) {
   logger.info("Se inicia la consulta de historial de ventas", {
     desde: dto.desde || null,
     hasta: dto.hasta || null,
     cliente: dto.cliente || null,
   });
 
-  const where = crearWhereHistorial(dto);
+  const where = crearWhereHistorial(dto, usuarioId);
 
   if (usaPaginacionHistorial(dto)) {
     const page = normalizarEntero(dto.page, 1, { min: 1, max: 100000 });
     const limit = normalizarEntero(dto.limit, 10, { min: 1, max: 100 });
-    const skip = (page - 1) * limit;
-    const [total, ventas] = await ventasRepository.findVentasHistorialPage({
-      where,
-      skip,
-      take: limit,
-    });
-    const totalPages = Math.max(1, Math.ceil(total / limit));
-    const paginaActual = Math.min(page, totalPages);
-    let ventasPagina = ventas;
-    let totalFinal = total;
-
-    if (page !== paginaActual) {
-      const [totalRecalculado, ventasRecalculadas] =
-        await ventasRepository.findVentasHistorialPage({
-          where,
-          skip: (paginaActual - 1) * limit,
-          take: limit,
-        });
-      ventasPagina = ventasRecalculadas;
-      totalFinal = totalRecalculado;
-    }
-
-    const historial = ventasPagina.map(mapHistorialVenta);
+    const { ventas, page: paginaActual, total, totalPages, totalVendido } =
+      await ventasRepository.findVentasHistorialPage({ where, page, limit });
+    const historial = ventas.map(mapHistorialVenta);
 
     logger.info(
-      `Historial de ventas finalizado con ${historial.length} de ${totalFinal} registros`,
+      `Historial de ventas finalizado con ${historial.length} de ${total} registros`,
     );
 
     return {
       items: historial,
       page: paginaActual,
       limit,
-      total: totalFinal,
+      total,
       totalPages,
+      ...(totalVendido != null && { totalVendido: redondearMonto(totalVendido) }),
     };
   }
 
@@ -582,10 +569,13 @@ async function obtenerHistorial(dto) {
   return historial;
 }
 
-async function obtenerVentaPorId(id) {
+async function obtenerVentaPorId(id, usuarioId) {
   logger.info(`Se inicia la busqueda de venta ${id}`);
 
-  const venta = await ventasRepository.findVentaById(Number(id));
+  const ventaId = Number(id);
+  if (!esIdValido(ventaId)) throw new AppError("ID de venta invalido");
+
+  const venta = await ventasRepository.findVentaById({ id: ventaId, ...ventasDelUsuario(usuarioId) });
 
   if (!venta) {
     logger.warn(`Busqueda de venta sin resultados para id ${id}`);

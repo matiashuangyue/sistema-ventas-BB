@@ -1,14 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { API_URL as API } from "../../config/api";
+import { API_URL as API, apiFetch } from "../../config/api";
 import LoadingContent from "../../components/LoadingContent";
-import { getToken } from "../../services/auth";
 
 const VARIANTES_PAGE_SIZE = 25;
 const VARIANTES_PDF_PAGE_SIZE = 100;
 const CATALOGO_CON_PRECIOS = "con-precios";
 
 export default function Productos() {
-  const token = getToken();
   const filtrosInicializadosRef = useRef(false);
   const dialogoExportarRef = useRef(null);
 
@@ -142,7 +140,7 @@ export default function Productos() {
       params.set("productoId", productoId);
     }
 
-    const res = await fetch(`${API}/variantes?${params.toString()}`);
+    const res = await apiFetch(`${API}/variantes?${params.toString()}`);
     const data = await handleResponse(res, "Error cargando productos");
     return normalizarRespuestaVariantes(data, page, limit);
   }
@@ -199,7 +197,7 @@ export default function Productos() {
 
   async function cargarProductosBase() {
     try {
-      const res = await fetch(`${API}/productos`);
+      const res = await apiFetch(`${API}/productos`);
       const data = await handleResponse(res, "Error cargando productos base");
       setProductosBase(data);
       return data;
@@ -218,8 +216,8 @@ export default function Productos() {
         setCargandoProductos(true);
 
         const [variantesRes, productosRes] = await Promise.all([
-          fetch(`${API}/variantes?page=1&limit=${VARIANTES_PAGE_SIZE}`),
-          fetch(`${API}/productos`),
+          apiFetch(`${API}/variantes?page=1&limit=${VARIANTES_PAGE_SIZE}`),
+          apiFetch(`${API}/productos`),
         ]);
         const [variantesData, productosData] = await Promise.all([
           variantesRes.json(),
@@ -289,7 +287,7 @@ export default function Productos() {
   }, [busqueda, productoFiltroId, catalogoInicialListo]);
 
   async function obtenerListasPrecio() {
-    const res = await fetch(`${API}/listas-precio`);
+    const res = await apiFetch(`${API}/listas-precio`);
     const data = await handleResponse(res, "Error cargando listas de precio");
     setListasPrecio(data);
     return data;
@@ -443,7 +441,7 @@ export default function Productos() {
 
     try {
       await ejecutarConCarga("guardarProducto", async () => {
-      const res = await fetch(`${API}/productos`, {
+      const res = await apiFetch(`${API}/productos`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -478,7 +476,7 @@ export default function Productos() {
 
     try {
       await ejecutarConCarga(`guardarProducto:${productoId}`, async () => {
-      const res = await fetch(`${API}/productos/${productoId}`, {
+      const res = await apiFetch(`${API}/productos/${productoId}`, {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
@@ -508,7 +506,7 @@ export default function Productos() {
 
     try {
       await ejecutarConCarga(`eliminarProducto:${producto.id}`, async () => {
-      const res = await fetch(`${API}/productos/${producto.id}`, {
+      const res = await apiFetch(`${API}/productos/${producto.id}`, {
         method: "DELETE",
       });
 
@@ -556,11 +554,10 @@ export default function Productos() {
 
     try {
       await ejecutarConCarga("guardarStock", async () => {
-      const res = await fetch(`${API}/variantes/${varianteSeleccionada.id}/stock`, {
+      const res = await apiFetch(`${API}/variantes/${varianteSeleccionada.id}/stock`, {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           stock: nuevoStock,
@@ -604,7 +601,7 @@ export default function Productos() {
 
     try {
       await ejecutarConCarga("guardarVariante", async () => {
-      const res = await fetch(`${API}/variantes`, {
+      const res = await apiFetch(`${API}/variantes`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -654,7 +651,7 @@ export default function Productos() {
 
     try {
       await ejecutarConCarga("guardarEdicionVariante", async () => {
-      const res = await fetch(`${API}/variantes/${varianteEditar.id}`, {
+      const res = await apiFetch(`${API}/variantes/${varianteEditar.id}`, {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
@@ -685,7 +682,7 @@ export default function Productos() {
 
     try {
       await ejecutarConCarga(`eliminarVariante:${variante.id}`, async () => {
-      const res = await fetch(`${API}/variantes/${variante.id}`, {
+      const res = await apiFetch(`${API}/variantes/${variante.id}`, {
         method: "DELETE",
       });
 
@@ -732,7 +729,7 @@ export default function Productos() {
 
     try {
       await ejecutarConCarga("guardarPrecioProducto", async () => {
-      const res = await fetch(`${API}/precios-variantes/por-producto`, {
+      const res = await apiFetch(`${API}/precios-variantes/por-producto`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -814,7 +811,7 @@ export default function Productos() {
 
     try {
       await ejecutarConCarga("guardarPrecio", async () => {
-      const res = await fetch(`${API}/precios-variantes`, {
+      const res = await apiFetch(`${API}/precios-variantes`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -848,7 +845,7 @@ export default function Productos() {
 
     try {
       await ejecutarConCarga(`guardarEdicionPrecio:${precioId}`, async () => {
-      const res = await fetch(`${API}/precios-variantes/${precioId}`, {
+      const res = await apiFetch(`${API}/precios-variantes/${precioId}`, {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
@@ -876,7 +873,7 @@ export default function Productos() {
 
     try {
       await ejecutarConCarga(`eliminarPrecio:${precioId}`, async () => {
-      const res = await fetch(`${API}/precios-variantes/${precioId}`, {
+      const res = await apiFetch(`${API}/precios-variantes/${precioId}`, {
         method: "DELETE",
       });
 

@@ -20,8 +20,16 @@ function createUsuario(data) {
   return prisma.usuario.create({ data });
 }
 
+function findSessionUser(id) {
+  return prisma.usuario.findUnique({
+    where: { id },
+    select: { id: true, nombre: true, username: true, rol: true, activo: true },
+  });
+}
+
 module.exports = {
   createUsuario,
   findByEmail,
   findByUsername,
+  findSessionUser,
 };

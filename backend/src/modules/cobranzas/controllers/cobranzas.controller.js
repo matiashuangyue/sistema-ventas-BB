@@ -1,6 +1,5 @@
 const express = require("express");
 
-const optionalAuthMiddleware = require("../../../middlewares/optional-auth.middleware");
 const handleControllerError = require("../../../shared/http/handle-controller-error");
 const CrearCobroDto = require("../models/dtos/crear-cobro.dto");
 const CrearAjusteCuentaDto = require("../models/dtos/crear-ajuste-cuenta.dto");
@@ -33,10 +32,10 @@ router.get("/clientes/:clienteId/cuenta-corriente", async (req, res) => {
   }
 });
 
-router.post("/clientes/:clienteId/ajustes", optionalAuthMiddleware, async (req, res) => {
+router.post("/clientes/:clienteId/ajustes", async (req, res) => {
   try {
     const dto = CrearAjusteCuentaDto.from(req.body);
-    const cuenta = await cobranzasService.registrarAjuste(req.params.clienteId, dto, req.user?.id);
+    const cuenta = await cobranzasService.registrarAjuste(req.params.clienteId, dto, req.user.id);
     res.json(cuenta);
   } catch (error) {
     handleControllerError(res, error, "Error registrando ajuste de cuenta corriente");

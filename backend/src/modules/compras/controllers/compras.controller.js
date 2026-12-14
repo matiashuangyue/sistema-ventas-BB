@@ -1,13 +1,12 @@
 const express = require("express");
 
-const authMiddleware = require("../../../middlewares/auth.middleware");
 const handleControllerError = require("../../../shared/http/handle-controller-error");
 const CrearCompraDto = require("../models/dtos/crear-compra.dto");
 const comprasService = require("../services/compras.service");
 
 const router = express.Router();
 
-router.post("/", authMiddleware, async (req, res) => {
+router.post("/", async (req, res) => {
   try {
     const dto = CrearCompraDto.from(req.body);
     const compra = await comprasService.crearCompra(dto);
@@ -19,7 +18,7 @@ router.post("/", authMiddleware, async (req, res) => {
   }
 });
 
-router.get("/", authMiddleware, async (req, res) => {
+router.get("/", async (req, res) => {
   try {
     const compras = await comprasService.listarCompras();
     res.json(compras);

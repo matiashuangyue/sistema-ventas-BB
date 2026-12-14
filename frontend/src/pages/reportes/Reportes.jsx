@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
-import { API_URL as API } from "../../config/api";
+import { API_URL as API, apiFetch } from "../../config/api";
 import LoadingContent from "../../components/LoadingContent";
 
 async function obtenerDashboard({ desde = "", hasta = "" } = {}) {
@@ -9,7 +9,7 @@ async function obtenerDashboard({ desde = "", hasta = "" } = {}) {
   if (desde) params.append("desde", desde);
   if (hasta) params.append("hasta", hasta);
 
-  const res = await fetch(`${API}/reportes/dashboard?${params.toString()}`);
+  const res = await apiFetch(`${API}/reportes/dashboard?${params.toString()}`);
   return res.json();
 }
 

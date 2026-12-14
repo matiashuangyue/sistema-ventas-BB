@@ -8,7 +8,6 @@ export default function Signup({ onBack, API }) {
     username: "",
     email: "",
     password: "",
-    rol: "admin",
     codigoInvitacion: "",
   });
   const [loading, setLoading] = useState(false);

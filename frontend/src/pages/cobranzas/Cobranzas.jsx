@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { API_URL as API } from "../../config/api";
+import { API_URL as API, apiFetch } from "../../config/api";
 import LoadingContent from "../../components/LoadingContent";
 import MovimientoCuentaDialog from "./MovimientoCuentaDialog";
 import {
@@ -106,7 +106,7 @@ async function obtenerResumenCobranzas({
   }
 
   const query = params.toString();
-  const res = await fetch(`${API}/cobranzas/resumen${query ? `?${query}` : ""}`);
+  const res = await apiFetch(`${API}/cobranzas/resumen${query ? `?${query}` : ""}`);
   const data = await res.json();
 
   if (!res.ok) {
@@ -189,7 +189,7 @@ export default function Cobranzas({ clienteInicialId = null, onVolverVenta }) {
 
     async function cargarCuenta() {
       try {
-        const res = await fetch(
+        const res = await apiFetch(
           `${API}/cobranzas/clientes/${solicitudCuenta.clienteId}/cuenta-corriente`,
           { signal: controller.signal },
         );
@@ -282,7 +282,7 @@ export default function Cobranzas({ clienteInicialId = null, onVolverVenta }) {
     try {
       if (accion === "imprimir") ventana = abrirVentanaCobros(fechaListado);
       const params = new URLSearchParams({ fecha: fechaListado });
-      const res = await fetch(`${API}/cobranzas/cobros?${params}`, { cache: "no-store" });
+      const res = await apiFetch(`${API}/cobranzas/cobros?${params}`, { cache: "no-store" });
       const reporte = await res.json();
 
       if (!res.ok) {

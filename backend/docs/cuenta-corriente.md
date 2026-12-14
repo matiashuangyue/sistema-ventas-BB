@@ -9,8 +9,8 @@ En **Cobranzas → cliente**:
 
 - **Ajustar saldo** permite aumentar o reducir la deuda, con importe y motivo
   obligatorio. Muestra el saldo resultante antes de guardar. Una reducción mayor
-  a la deuda deja saldo a favor. El historial conserva fecha, motivo y, cuando
-  hay una sesión válida, usuario.
+  a la deuda deja saldo a favor. El historial conserva la fecha, el motivo y el
+  usuario que registró el ajuste.
 - **Registrar cobro** registra dinero recibido y lo aplica primero a las ventas
   más antiguas; el resto se aplica a la deuda de ajustes. También se puede seguir
   cobrando una venta específica, hasta el saldo neto disponible del cliente.
@@ -27,11 +27,8 @@ otro movimiento de signo contrario y su motivo, conservando el historial.
 Un cobro general puede crear varias asignaciones de cobro. El listado diario
 muestra esas asignaciones y su suma coincide con el dinero recibido.
 
-Los cobros y ajustes no requieren rol de administrador ni una sesión vigente,
-igual que el cobro por venta existente. En este sistema de uso individual, una
-sesión vencida no bloquea estos movimientos. Si el token es válido, el ajuste
-conserva su autor; si falta o no se puede verificar, se registra sin usuario
-asociado. El autor nunca se toma de los datos enviados en el formulario.
+Los cobros y ajustes requieren una sesión vigente de administrador. El sistema
+identifica al autor del ajuste a partir de su sesión.
 
 ## Activación en el servidor
 
@@ -45,9 +42,9 @@ npx prisma generate
 ```
 
 Luego desplegar el backend y el frontend compilado. La migración crea la tabla de
-ajustes y cambia el valor predeterminado de la forma de pago; no modifica ventas
-ni saldos existentes. La sesión se usa de forma opcional para identificar al
-autor de los ajustes.
+ajustes y cambia el valor predeterminado de la forma de pago para las ventas
+nuevas. Para los requisitos de sesión y migración del sistema con varias cuentas,
+consultá [Acceso de vendedores](acceso-vendedores.md).
 
 ## Verificación local
 

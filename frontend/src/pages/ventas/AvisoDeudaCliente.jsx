@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { API_URL as API } from "../../config/api";
+import { API_URL as API, apiFetch } from "../../config/api";
 import LoadingContent from "../../components/LoadingContent";
 import styles from "./AvisoDeudaCliente.module.css";
 
@@ -22,7 +22,7 @@ export default function AvisoDeudaCliente({
 
     async function consultarDeuda() {
       try {
-        const res = await fetch(
+        const res = await apiFetch(
           `${API}/cobranzas/clientes/${cliente.id}/cuenta-corriente`,
           { signal: controller.signal },
         );

@@ -17,9 +17,9 @@ function toPublicUsuario(usuario) {
 }
 
 async function registrarUsuario(dto) {
-  logger.info(
-    `Se inicia el registro del usuario con nombre ${dto.nombre || "sin nombre"}`,
-  );
+  if (!env.invitationCode || ["BB2026_PRO", "Invitacion"].includes(env.invitationCode)) {
+    throw new AppError("El registro por invitación está deshabilitado", 403);
+  }
 
   if (dto.codigoInvitacion !== env.invitationCode) {
     logger.warn(
@@ -31,6 +31,14 @@ async function registrarUsuario(dto) {
     );
   }
 
+  return crearUsuario(dto, "admin");
+}
+
+function registrarVendedor(dto) {
+  return crearUsuario(dto, "vendedor");
+}
+
+async function crearUsuario(dto, rol) {
   if (!dto.nombre || !dto.username || !dto.password || !dto.email) {
     logger.warn("Registro rechazado por datos obligatorios faltantes", {
       tieneNombre: Boolean(dto.nombre),
@@ -46,29 +54,36 @@ async function registrarUsuario(dto) {
   const existeUsuario = await authRepository.findByUsername(dto.username);
   if (existeUsuario) {
     logger.warn(`Registro rechazado: username ya existente ${dto.username}`);
-    throw new AppError("El nombre de usuario ya esta en uso");
+    throw new AppError("El nombre de usuario ya está en uso", 409);
   }
 
   const existeEmail = await authRepository.findByEmail(dto.email);
   if (existeEmail) {
     logger.warn(`Registro rechazado: email ya registrado para ${dto.username}`);
-    throw new AppError("El correo electronico ya esta registrado");
+    throw new AppError("El correo electrónico ya está registrado", 409);
   }
 
   const passwordHash = await bcrypt.hash(dto.password, 10);
-  const usuario = await authRepository.createUsuario({
-    nombre: dto.nombre,
-    username: dto.username,
-    email: dto.email,
-    password: passwordHash,
-    rol: dto.rol || "admin",
-  });
+  try {
+    const usuario = await authRepository.createUsuario({
+      nombre: dto.nombre,
+      username: dto.username,
+      email: dto.email,
+      password: passwordHash,
+      rol,
+    });
 
-  logger.info(
-    `Usuario registrado correctamente con id ${usuario.id} y username ${usuario.username}`,
-  );
+    logger.info(
+      `Usuario registrado correctamente con id ${usuario.id} y username ${usuario.username}`,
+    );
 
-  return toPublicUsuario(usuario);
+    return toPublicUsuario(usuario);
+  } catch (error) {
+    if (error.code === "P2002") {
+      throw new AppError("El nombre de usuario o el correo electrónico ya está en uso", 409);
+    }
+    throw error;
+  }
 }
 
 async function login(dto) {
@@ -120,4 +135,5 @@ async function login(dto) {
 module.exports = {
   login,
   registrarUsuario,
+  registrarVendedor,
 };

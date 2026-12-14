@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import LoadingContent from "../../components/LoadingContent";
-import { API_URL as API } from "../../config/api";
-import { getToken } from "../../services/auth";
+import { API_URL as API, apiFetch } from "../../config/api";
 import styles from "./MovimientoCuentaDialog.module.css";
 
 const FORMAS_COBRO = [
@@ -65,10 +64,9 @@ export default function MovimientoCuentaDialog({ cuenta, operacion, onCerrar, on
       const body = esAjuste
         ? { tipo: tipoAjuste, monto: importe, motivo: observaciones.trim() }
         : { ...(venta ? { ventaId: venta.id } : {}), monto: importe, formaPago, observaciones: observaciones.trim() };
-      const token = getToken();
-      const res = await fetch(`${API}${ruta}`, {
+      const res = await apiFetch(`${API}${ruta}`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
       const data = await res.json();

@@ -1,10 +1,9 @@
 const assert = require("node:assert/strict");
 const { once } = require("node:events");
 const { beforeEach, test } = require("node:test");
-const express = require("express");
 const jwt = require("jsonwebtoken");
 
-process.env.JWT_SECRET = "clave-local-pruebas-cobranzas";
+process.env.JWT_SECRET = "clave-local-de-prueba-para-cobranzas";
 
 // Se ejecutan los servicios y repositorios reales sobre un doble transaccional,
 // sin abrir la base configurada en el entorno.
@@ -45,6 +44,17 @@ const prismaDoble = {
   async $queryRaw(strings, ...values) {
     consultas.push({ tipo: "lock", sql: strings.join("?"), values });
     return [];
+  },
+  usuario: {
+    async findUnique({ where }) {
+      if (where.id === 9) {
+        return { id: 9, nombre: "Operador", username: "operador", rol: "admin", activo: true };
+      }
+      if (where.id === 10) {
+        return { id: 10, nombre: "Vendedor", username: "vendedor", rol: "vendedor", activo: true };
+      }
+      return null;
+    },
   },
   cliente: {
     async findUnique(consulta) {
@@ -97,8 +107,7 @@ const prismaDoble = {
 const prismaPath = require.resolve("../src/lib/prisma");
 require.cache[prismaPath] = { id: prismaPath, filename: prismaPath, loaded: true, exports: prismaDoble };
 const service = require("../src/modules/cobranzas/services/cobranzas.service");
-const router = require("../src/modules/cobranzas/controllers/cobranzas.controller");
-const authRouter = require("../src/modules/auth/controllers/auth.controller");
+const createApp = require("../src/app");
 const env = require("../src/config/env");
 const CrearCobroDto = require("../src/modules/cobranzas/models/dtos/crear-cobro.dto");
 const CrearAjusteCuentaDto = require("../src/modules/cobranzas/models/dtos/crear-ajuste-cuenta.dto");
@@ -264,11 +273,7 @@ test("rechaza clientes y ventas inexistentes sin generar movimientos", async () 
 });
 
 async function clienteHttp(t) {
-  const app = express();
-  app.use(express.json());
-  app.use("/cobranzas", router);
-  app.use("/auth", authRouter);
-  const server = app.listen(0, "127.0.0.1");
+  const server = createApp().listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => new Promise((resolve, reject) => {
     server.close((error) => error ? reject(error) : resolve());
@@ -288,41 +293,55 @@ async function clienteHttp(t) {
 }
 
 const tokenVencido = jwt.sign({ id: 9, rol: "admin" }, env.jwtSecret, { expiresIn: -60 });
-const tokenOperador = jwt.sign({ id: 9, rol: "operador" }, env.jwtSecret, { expiresIn: "1h" });
+const tokenAdmin = jwt.sign({ id: 9, rol: "admin" }, env.jwtSecret, { expiresIn: "1h" });
+const tokenVendedor = jwt.sign({ id: 10, rol: "vendedor" }, env.jwtSecret, { expiresIn: "1h" });
 
-for (const [caso, authorization, autorId] of [
-  ["sin token", undefined, null],
-  ["con token vencido", `Bearer ${tokenVencido}`, null],
-  ["con token invalido", "Bearer token-invalido", null],
-  ["con usuario no administrador", `Bearer ${tokenOperador}`, 9],
-]) {
-  test(`HTTP permite ajustes y cobros ${caso}, sin aceptar autor ni cliente del formulario`, async (t) => {
-    const request = await clienteHttp(t);
-    const ajuste = await request("/cobranzas/clientes/4/ajustes", {
-      tipo: "DEBITO", monto: 10, motivo: "Saldo anterior",
-      usuarioId: 999, clienteId: 5, fecha: "2000-01-01",
-    }, authorization);
-    assert.equal(ajuste.status, 200);
-    assert.equal(ajuste.body.resumen.saldoPendiente, 110);
-    assert.equal(estado.ajustes[0].usuarioId, autorId);
-    assert.equal(estado.ajustes[0].clienteId, 4);
-    assert.deepEqual(estado.ajustes[0].fecha, fechaActual);
-    const movimiento = ajuste.body.movimientos.find((item) => item.ajusteId === 1);
-    assert.deepEqual(movimiento.usuario, autorId ? { id: autorId, nombre: "Operador" } : null);
+test("HTTP permite ajustes y cobros al administrador e identifica al autor de la sesión", async (t) => {
+  const request = await clienteHttp(t);
+  const authorization = `Bearer ${tokenAdmin}`;
+  const ajuste = await request("/cobranzas/clientes/4/ajustes", {
+    tipo: "DEBITO", monto: 10, motivo: "Saldo anterior",
+    usuarioId: 999, clienteId: 5, fecha: "2000-01-01",
+  }, authorization);
+  assert.equal(ajuste.status, 200);
+  assert.equal(ajuste.body.resumen.saldoPendiente, 110);
+  assert.equal(estado.ajustes[0].usuarioId, 9);
+  assert.equal(estado.ajustes[0].clienteId, 4);
+  assert.deepEqual(estado.ajustes[0].fecha, fechaActual);
+  const movimiento = ajuste.body.movimientos.find((item) => item.ajusteId === 1);
+  assert.deepEqual(movimiento.usuario, { id: 9, nombre: "Operador" });
 
-    const cobro = await request("/cobranzas/clientes/4/cobros", {
-      monto: 20, formaPago: "EFECTIVO", clienteId: 5,
-    }, authorization);
-    assert.equal(cobro.status, 200);
-    assert.equal(cobro.body.resumen.saldoPendiente, 90);
-    assert.equal(cobro.body.resumen.totalCobrado, 20);
-    assert.equal(estado.cobros.length, 1);
-    assert.equal(estado.cobros[0].clienteId, 4);
-    assert.equal(estado.cobros[0].ventaId, 20);
-  });
-}
+  const cobro = await request("/cobranzas/clientes/4/cobros", {
+    monto: 20, formaPago: "EFECTIVO", clienteId: 5,
+  }, authorization);
+  assert.equal(cobro.status, 200);
+  assert.equal(cobro.body.resumen.saldoPendiente, 90);
+  assert.equal(cobro.body.resumen.totalCobrado, 20);
+  assert.equal(estado.cobros.length, 1);
+  assert.equal(estado.cobros[0].clienteId, 4);
+  assert.equal(estado.cobros[0].ventaId, 20);
+});
 
-test("HTTP conserva validaciones de monto, motivo y saldo sin exigir sesion", async (t) => {
+test("HTTP exige una sesión de administrador para registrar ajustes y cobros", async (t) => {
+  const request = await clienteHttp(t);
+  const anterior = structuredClone(estado);
+  for (const [authorization, status] of [
+    [undefined, 401],
+    [`Bearer ${tokenVencido}`, 401],
+    ["Bearer token-invalido", 401],
+    [`Bearer ${tokenVendedor}`, 403],
+  ]) {
+    const ajuste = await request("/cobranzas/clientes/4/ajustes",
+      { tipo: "DEBITO", monto: 10, motivo: "Saldo anterior" }, authorization);
+    const cobro = await request("/cobranzas/clientes/4/cobros",
+      { monto: 20, formaPago: "EFECTIVO" }, authorization);
+    assert.equal(ajuste.status, status);
+    assert.equal(cobro.status, status);
+  }
+  assert.deepEqual(estado, anterior);
+});
+
+test("HTTP conserva validaciones de monto, motivo y saldo para el administrador", async (t) => {
   const request = await clienteHttp(t);
   const anterior = structuredClone(estado);
   for (const [ruta, body] of [
@@ -331,7 +350,7 @@ test("HTTP conserva validaciones de monto, motivo y saldo sin exigir sesion", as
     ["cobros", { monto: true }],
     ["cobros", { monto: 101 }],
   ]) {
-    const respuesta = await request(`/cobranzas/clientes/4/${ruta}`, body, `Bearer ${tokenVencido}`);
+    const respuesta = await request(`/cobranzas/clientes/4/${ruta}`, body, `Bearer ${tokenAdmin}`);
     assert.equal(respuesta.status, 400);
     assert.equal(typeof respuesta.body.error, "string");
     assert.deepEqual(estado, anterior);
@@ -344,8 +363,8 @@ test("HTTP mantiene autenticacion obligatoria en auth/me", async (t) => {
     const respuesta = await request("/auth/me", undefined, authorization);
     assert.equal(respuesta.status, 401);
   }
-  const respuesta = await request("/auth/me", undefined, `Bearer ${tokenOperador}`);
+  const respuesta = await request("/auth/me", undefined, `Bearer ${tokenVendedor}`);
   assert.equal(respuesta.status, 200);
-  assert.equal(respuesta.body.user.id, 9);
-  assert.equal(respuesta.body.user.rol, "operador");
+  assert.equal(respuesta.body.user.id, 10);
+  assert.equal(respuesta.body.user.rol, "vendedor");
 });

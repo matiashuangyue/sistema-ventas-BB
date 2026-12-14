@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import LoadingContent from "../../components/LoadingContent";
-import { API_URL as API } from "../../config/api";
+import { API_URL as API, apiFetch } from "../../config/api";
 import styles from "./EditorVenta.module.css";
 
 const dinero = (valor) => Number(valor).toLocaleString("es-AR", {
@@ -44,7 +44,7 @@ export default function EditorVenta({ venta, onCancelar, onGuardada }) {
       setBusquedaEstado({ texto: textoBusqueda, items: [], error: "", cargando: true });
       try {
         const params = new URLSearchParams({ search: textoBusqueda, page: "1", limit: "20" });
-        const res = await fetch(`${API}/variantes?${params}`, { signal: controller.signal });
+        const res = await apiFetch(`${API}/variantes?${params}`, { signal: controller.signal });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "No se pudieron buscar productos.");
         if (!controller.signal.aborted) {
@@ -133,7 +133,7 @@ export default function EditorVenta({ venta, onCancelar, onGuardada }) {
     setGuardando(true);
     setError("");
     try {
-      const res = await fetch(`${API}/ventas/${venta.id}`, {
+      const res = await apiFetch(`${API}/ventas/${venta.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

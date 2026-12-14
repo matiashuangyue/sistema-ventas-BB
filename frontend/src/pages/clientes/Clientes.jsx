@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { API_URL as API } from "../../config/api";
+import { API_URL as API, apiFetch } from "../../config/api";
 import LoadingContent from "../../components/LoadingContent";
 
 const CLIENTES_PAGE_SIZE = 10;
@@ -39,7 +39,7 @@ async function obtenerClientes({
     params.set("search", texto);
   }
 
-  const res = await fetch(`${API}/clientes?${params.toString()}`);
+  const res = await apiFetch(`${API}/clientes?${params.toString()}`);
   const data = await res.json();
 
   if (!res.ok) {
@@ -179,7 +179,7 @@ export default function Clientes() {
 
     try {
       setGuardandoCliente(true);
-      const res = await fetch(`${API}/clientes`, {
+      const res = await apiFetch(`${API}/clientes`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -211,7 +211,7 @@ export default function Clientes() {
 
     try {
       setGuardandoCliente(true);
-      const res = await fetch(`${API}/clientes/${clienteEditar.id}`, {
+      const res = await apiFetch(`${API}/clientes/${clienteEditar.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

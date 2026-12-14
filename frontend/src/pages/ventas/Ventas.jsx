@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { API_URL as API } from "../../config/api";
+import { API_URL as API, apiFetch } from "../../config/api";
 import LoadingContent from "../../components/LoadingContent";
-import { getToken } from "../../services/auth";
 import AvisoDeudaCliente from "./AvisoDeudaCliente";
 import BorrarBorradorDialog from "./BorrarBorradorDialog";
 import { calcularPrecioItem, calcularSubtotalVenta, normalizarAumento, obtenerPrecioAplicado, redondearMonto } from "./preciosVenta";
@@ -22,9 +21,9 @@ const BORRADOR_INICIAL = {
   observacionesPago: "",
 };
 
-function leerBorradorVenta() {
+function leerBorradorVenta(claveBorrador) {
   try {
-    const raw = localStorage.getItem(VENTA_DRAFT_STORAGE_KEY);
+    const raw = localStorage.getItem(claveBorrador);
     if (!raw) return BORRADOR_INICIAL;
 
     const borrador = JSON.parse(raw);
@@ -48,7 +47,7 @@ function leerBorradorVenta() {
     };
   } catch (error) {
     console.error("No se pudo recuperar el borrador de venta", error);
-    localStorage.removeItem(VENTA_DRAFT_STORAGE_KEY);
+    localStorage.removeItem(claveBorrador);
     return BORRADOR_INICIAL;
   }
 }
@@ -75,49 +74,51 @@ const FORMAS_PAGO = [
   { value: "OTRO", label: "Otro" },
 ];
 
-export default function Ventas({ onAbrirCuentaCorriente }) {
-  const token = getToken();
+export default function Ventas({ esVendedor, usuarioId, onAbrirCuentaCorriente }) {
+  const claveBorrador = esVendedor
+    ? `${VENTA_DRAFT_STORAGE_KEY}:${usuarioId}`
+    : VENTA_DRAFT_STORAGE_KEY;
   const buscadorRef = useRef(null);
-  const borradorInicialRef = useRef(leerBorradorVenta());
-  const carritoRef = useRef(borradorInicialRef.current.carrito);
+  const [borradorInicial] = useState(() => leerBorradorVenta(claveBorrador));
+  const carritoRef = useRef(borradorInicial.carrito);
 
   const [variantes, setVariantes] = useState([]);
-  const [busqueda, setBusqueda] = useState(borradorInicialRef.current.busqueda);
-  const [carrito, setCarrito] = useState(borradorInicialRef.current.carrito);
+  const [busqueda, setBusqueda] = useState(borradorInicial.busqueda);
+  const [carrito, setCarrito] = useState(borradorInicial.carrito);
   const [descuento, setDescuento] = useState(
-    borradorInicialRef.current.descuento,
+    borradorInicial.descuento,
   );
   const [aumentoPorcentaje, setAumentoPorcentaje] = useState(
-    borradorInicialRef.current.aumentoPorcentaje,
+    borradorInicial.aumentoPorcentaje,
   );
   const [cantidadesBusqueda, setCantidadesBusqueda] = useState(
-    borradorInicialRef.current.cantidadesBusqueda,
+    borradorInicial.cantidadesBusqueda,
   );
   const [clienteBusqueda, setClienteBusqueda] = useState(
-    borradorInicialRef.current.clienteBusqueda,
+    borradorInicial.clienteBusqueda,
   );
   const [clientesEncontrados, setClientesEncontrados] = useState([]);
   const [clienteSeleccionado, setClienteSeleccionado] = useState(
-    borradorInicialRef.current.clienteSeleccionado,
+    borradorInicial.clienteSeleccionado,
   );
   const [clienteDeudaConsultadaId, setClienteDeudaConsultadaId] = useState(null);
   const consultandoDeuda = Boolean(
-    clienteSeleccionado && clienteDeudaConsultadaId !== clienteSeleccionado.id,
+    !esVendedor && clienteSeleccionado && clienteDeudaConsultadaId !== clienteSeleccionado.id,
   );
   const [formaPago, setFormaPago] = useState(
-    borradorInicialRef.current.formaPago,
+    borradorInicial.formaPago,
   );
   const [montoPagado, setMontoPagado] = useState(
-    borradorInicialRef.current.montoPagado,
+    borradorInicial.montoPagado,
   );
   const [montoPagadoManual, setMontoPagadoManual] = useState(
-    borradorInicialRef.current.montoPagadoManual,
+    borradorInicial.montoPagadoManual,
   );
   const [observacionesPago, setObservacionesPago] = useState(
-    borradorInicialRef.current.observacionesPago,
+    borradorInicial.observacionesPago,
   );
   const [borradorVisible, setBorradorVisible] = useState(
-    ventaTieneDatos(borradorInicialRef.current),
+    ventaTieneDatos(borradorInicial),
   );
   const [confirmandoVenta, setConfirmandoVenta] = useState(false);
   const [confirmacionBorradorAbierta, setConfirmacionBorradorAbierta] = useState(false);
@@ -175,18 +176,19 @@ export default function Ventas({ onAbrirCuentaCorriente }) {
     try {
       if (ventaTieneDatos(borrador)) {
         localStorage.setItem(
-          VENTA_DRAFT_STORAGE_KEY,
+          claveBorrador,
           JSON.stringify(borrador),
         );
         setBorradorVisible(true);
       } else {
-        localStorage.removeItem(VENTA_DRAFT_STORAGE_KEY);
+        localStorage.removeItem(claveBorrador);
         setBorradorVisible(false);
       }
     } catch (error) {
       console.error("No se pudo guardar el borrador de venta", error);
     }
   }, [
+    claveBorrador,
     busqueda,
     carrito,
     descuento,
@@ -210,10 +212,11 @@ export default function Ventas({ onAbrirCuentaCorriente }) {
 
   const timeout = setTimeout(async () => {
     try {
-      const res = await fetch(
+      const res = await apiFetch(
         `${API}/clientes/buscar?q=${encodeURIComponent(texto)}`
       );
       const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Error buscando clientes");
       setClientesEncontrados(data);
     } catch (error) {
       console.error(error);
@@ -253,7 +256,7 @@ export default function Ventas({ onAbrirCuentaCorriente }) {
       ids: idsUnicos.join(","),
       limit: String(Math.min(Math.max(idsUnicos.length, 1), 100)),
     });
-    const res = await fetch(`${API}/variantes?${params.toString()}`);
+    const res = await apiFetch(`${API}/variantes?${params.toString()}`);
     const data = await res.json();
 
     if (!res.ok) {
@@ -282,7 +285,7 @@ export default function Ventas({ onAbrirCuentaCorriente }) {
           page: "1",
           limit: "20",
         });
-        const res = await fetch(`${API}/variantes?${params.toString()}`);
+        const res = await apiFetch(`${API}/variantes?${params.toString()}`);
         const data = await res.json();
 
         if (!res.ok) {
@@ -312,7 +315,7 @@ export default function Ventas({ onAbrirCuentaCorriente }) {
   }
 
   function limpiarBorradorVenta() {
-    localStorage.removeItem(VENTA_DRAFT_STORAGE_KEY);
+    localStorage.removeItem(claveBorrador);
     setBusqueda("");
     setCarrito([]);
     setDescuento(0);
@@ -610,11 +613,10 @@ export default function Ventas({ onAbrirCuentaCorriente }) {
     try {
       setConfirmandoVenta(true);
 
-      const res = await fetch(`${API}/ventas`, {
+      const res = await apiFetch(`${API}/ventas`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
             clienteId: clienteSeleccionado?.id || null,
@@ -653,13 +655,14 @@ export default function Ventas({ onAbrirCuentaCorriente }) {
 
   return (
     <div style={styles.container}>
-      <h2 style={styles.title}>Ventas</h2>
+      <h2 style={styles.title}>{esVendedor ? "Nueva venta" : "Ventas"}</h2>
 
       {borradorVisible && (
         <div style={styles.borradorAviso}>
           <span>
-            Venta en curso guardada. Podes salir a realizar una cobranza o actualizar stock y volver
-            sin perder los datos.
+            {esVendedor
+              ? "Venta en curso guardada. Podés volver y continuarla."
+              : "Venta en curso guardada. Podes salir a realizar una cobranza o actualizar stock y volver sin perder los datos."}
           </span>
           <button
             style={styles.btnSecundario}
@@ -747,7 +750,7 @@ export default function Ventas({ onAbrirCuentaCorriente }) {
     </div>
   )}
 
-  {clienteSeleccionado && (
+  {!esVendedor && clienteSeleccionado && (
     <AvisoDeudaCliente
       key={clienteSeleccionado.id}
       cliente={clienteSeleccionado}

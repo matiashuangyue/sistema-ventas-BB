@@ -19,6 +19,7 @@ model Usuario {
   createdAt DateTime @default(now())
 
   ajustesCuenta AjusteCuentaCorriente[]
+  ventas        Venta[]
 }
 
 model Cliente {
@@ -92,6 +93,7 @@ model PrecioVariante {
 model Venta {
   id                Int      @id @default(autoincrement())
   clienteId         Int?
+  usuarioId         Int?
   fecha             DateTime @default(now())
   subtotal          Float
   descuento         Float
@@ -103,9 +105,12 @@ model Venta {
   observacionesPago String?
   createdAt         DateTime @default(now())
 
-  cliente Cliente? @relation(fields: [clienteId], references: [id])
+  cliente  Cliente? @relation(fields: [clienteId], references: [id])
+  usuario  Usuario? @relation(fields: [usuarioId], references: [id], onDelete: SetNull)
   detalles VentaDetalle[]
-  cobros Cobro[]
+  cobros   Cobro[]
+
+  @@index([usuarioId, fecha])
 }
 
 model VentaDetalle {

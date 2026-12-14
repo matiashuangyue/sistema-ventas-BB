@@ -2,10 +2,11 @@ import { useEffect, useState } from "react";
 import jsPDF from "jspdf";
 
 import LoadingContent from "../../components/LoadingContent";
-import { API_URL as API } from "../../config/api";
+import { API_URL as API, apiFetch } from "../../config/api";
 import EditorVenta from "./EditorVenta";
 
 const HISTORIAL_PAGE_SIZE = 10;
+const formatoMoneda = new Intl.NumberFormat("es-AR", { style: "currency", currency: "ARS" });
 
 const FORMAS_PAGO = [
   { value: "EFECTIVO", label: "Efectivo" },
@@ -28,6 +29,14 @@ function getFechaHace7Dias() {
   const fecha = new Date();
   fecha.setDate(fecha.getDate() - 7);
   return fecha.toISOString().split("T")[0];
+}
+
+function crearFiltrosIniciales(esVendedor) {
+  return {
+    cliente: "",
+    desde: esVendedor ? "" : getFechaHace7Dias(),
+    hasta: esVendedor ? "" : getFechaHoy(),
+  };
 }
 
 function formatearFecha(fechaIso) {
@@ -77,6 +86,7 @@ function normalizarRespuestaHistorial(data, page, limit) {
     limit: Number(data.limit || limit),
     total: Number(data.total || 0),
     totalPages: Math.max(1, Number(data.totalPages || 1)),
+    totalVendido: data.totalVendido ?? null,
   };
 }
 
@@ -96,7 +106,7 @@ async function obtenerHistorialVentas({
   if (hasta) params.append("hasta", hasta);
   if (cliente.trim()) params.append("cliente", cliente.trim());
 
-  const res = await fetch(`${API}/ventas/historial?${params.toString()}`);
+  const res = await apiFetch(`${API}/ventas/historial?${params.toString()}`);
   const data = await res.json();
 
   if (!res.ok) {
@@ -106,18 +116,22 @@ async function obtenerHistorialVentas({
   return data;
 }
 
-export default function HistorialVentas() {
-  const [cliente, setCliente] = useState("");
-  const [desde, setDesde] = useState(getFechaHace7Dias());
-  const [hasta, setHasta] = useState(getFechaHoy());
+export default function HistorialVentas({ esVendedor, onNuevaVenta }) {
+  const [filtrosIniciales] = useState(() => crearFiltrosIniciales(esVendedor));
+  const [filtros, setFiltros] = useState(filtrosIniciales);
+  const [filtrosAplicados, setFiltrosAplicados] = useState(filtrosIniciales);
 
-  const [ventas, setVentas] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [historial, setHistorial] = useState(null);
+  const [loading, setLoading] = useState(true);
   const [eliminandoVenta, setEliminandoVenta] = useState(false);
   const [detalleVentaCargandoId, setDetalleVentaCargandoId] = useState(null);
-  const [paginaVentas, setPaginaVentas] = useState(1);
-  const [totalVentas, setTotalVentas] = useState(0);
-  const [totalPaginasVentas, setTotalPaginasVentas] = useState(1);
+  const {
+    items: ventas = [],
+    page: paginaVentas = 1,
+    total: totalVentas = 0,
+    totalPages: totalPaginasVentas = 1,
+    totalVendido,
+  } = historial ?? {};
 
   const [ventaDetalle, setVentaDetalle] = useState(null);
   const [detalleOpen, setDetalleOpen] = useState(false);
@@ -134,11 +148,8 @@ export default function HistorialVentas() {
 
     async function cargarVentasIniciales() {
       try {
-        setLoading(true);
         const data = await obtenerHistorialVentas({
-          desde: getFechaHace7Dias(),
-          hasta: getFechaHoy(),
-          cliente: "",
+          ...filtrosIniciales,
           page: 1,
         });
         const respuesta = normalizarRespuestaHistorial(
@@ -148,14 +159,13 @@ export default function HistorialVentas() {
         );
 
         if (!cancelado) {
-          setVentas(respuesta.items);
-          setPaginaVentas(respuesta.page);
-          setTotalVentas(respuesta.total);
-          setTotalPaginasVentas(respuesta.totalPages);
+          setHistorial(respuesta);
         }
       } catch (error) {
-        console.error(error);
-        alert(error.message);
+        if (!cancelado) {
+          console.error(error);
+          alert(error.message);
+        }
       } finally {
         if (!cancelado) {
           setLoading(false);
@@ -168,27 +178,14 @@ export default function HistorialVentas() {
     return () => {
       cancelado = true;
     };
-  }, []);
+  }, [filtrosIniciales]);
 
-  function aplicarRespuestaHistorial(respuesta) {
-    setVentas(respuesta.items);
-    setPaginaVentas(respuesta.page);
-    setTotalVentas(respuesta.total);
-    setTotalPaginasVentas(respuesta.totalPages);
-  }
-
-  async function cargarVentas({ page = paginaVentas } = {}) {
+  async function cargarVentas({ page = paginaVentas, filtrosBusqueda = filtrosAplicados } = {}) {
     try {
       setLoading(true);
-      const data = await obtenerHistorialVentas({
-        desde,
-        hasta,
-        cliente,
-        page,
-      });
-      aplicarRespuestaHistorial(
-        normalizarRespuestaHistorial(data, page, HISTORIAL_PAGE_SIZE),
-      );
+      const data = await obtenerHistorialVentas({ ...filtrosBusqueda, page });
+      setHistorial(normalizarRespuestaHistorial(data, page, HISTORIAL_PAGE_SIZE));
+      setFiltrosAplicados(filtrosBusqueda);
     } catch (error) {
       console.error(error);
       alert(error.message);
@@ -198,7 +195,7 @@ export default function HistorialVentas() {
   }
 
   function buscarVentas() {
-    return cargarVentas({ page: 1 });
+    return cargarVentas({ page: 1, filtrosBusqueda: filtros });
   }
 
   function cambiarPaginaVentas(nuevaPagina) {
@@ -211,7 +208,7 @@ export default function HistorialVentas() {
 
     try {
       setDetalleVentaCargandoId(id);
-      const res = await fetch(`${API}/ventas/${id}`);
+      const res = await apiFetch(`${API}/ventas/${id}`);
       const data = await res.json();
 
       if (!res.ok) {
@@ -506,7 +503,7 @@ export default function HistorialVentas() {
     try {
       setGuardandoPago(true);
 
-      const res = await fetch(`${API}/ventas/${ventaDetalle.id}/pago`, {
+      const res = await apiFetch(`${API}/ventas/${ventaDetalle.id}/pago`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -551,7 +548,7 @@ export default function HistorialVentas() {
     try {
       setEliminandoVenta(true);
 
-      const res = await fetch(`${API}/ventas/${ventaDetalle.id}`, {
+      const res = await apiFetch(`${API}/ventas/${ventaDetalle.id}`, {
         method: "DELETE",
       });
       const data = await res.json();
@@ -571,60 +568,74 @@ export default function HistorialVentas() {
   }
 
   function limpiarFiltros() {
-    setCliente("");
-    setDesde(getFechaHace7Dias());
-    setHasta(getFechaHoy());
-    setPaginaVentas(1);
+    const filtrosLimpios = crearFiltrosIniciales(esVendedor);
+    setFiltros(filtrosLimpios);
+    return cargarVentas({ page: 1, filtrosBusqueda: filtrosLimpios });
+  }
+
+  function actualizarFiltro({ target: { name, value } }) {
+    setFiltros((actual) => ({ ...actual, [name]: value }));
   }
 
   return (
     <div style={styles.container}>
-      <h2 style={styles.title}>Historial de ventas</h2>
+      <div style={styles.encabezado}>
+        <h2 style={styles.title}>{esVendedor ? "Mis ventas" : "Historial de ventas"}</h2>
+        {esVendedor && (
+          <button style={styles.btnPrincipal} type="button" onClick={onNuevaVenta}>
+            Nueva venta
+          </button>
+        )}
+      </div>
+
+      {esVendedor && !loading && totalVendido != null && (
+        <div role="status" style={{ ...styles.bloque, ...styles.totalRow }}>
+          <span>{Object.values(filtrosAplicados).some(Boolean) ? "Total de la búsqueda" : "Total vendido"}</span>
+          <strong>{formatoMoneda.format(totalVendido)}</strong>
+        </div>
+      )}
 
       <div style={styles.bloque}>
         <div style={styles.filtrosGrid}>
           <div>
-            <label style={styles.label}>Cliente</label>
+            <label style={styles.label} htmlFor="historial-cliente">Cliente</label>
             <input
+              id="historial-cliente"
+              name="cliente"
               style={styles.input}
               placeholder="Buscar cliente..."
-              value={cliente}
-              onChange={(e) => {
-                setCliente(e.target.value);
-                setPaginaVentas(1);
-              }}
+              value={filtros.cliente}
+              onChange={actualizarFiltro}
             />
           </div>
 
           <div>
-            <label style={styles.label}>Desde</label>
+            <label style={styles.label} htmlFor="historial-desde">Desde</label>
             <input
+              id="historial-desde"
+              name="desde"
               type="date"
               style={{ ...styles.input, ...styles.dateInput }}
-              value={desde}
-              onChange={(e) => {
-                setDesde(e.target.value);
-                setPaginaVentas(1);
-              }}
+              value={filtros.desde}
+              onChange={actualizarFiltro}
             />
           </div>
 
           <div>
-            <label style={styles.label}>Hasta</label>
+            <label style={styles.label} htmlFor="historial-hasta">Hasta</label>
             <input
+              id="historial-hasta"
+              name="hasta"
               type="date"
               style={{ ...styles.input, ...styles.dateInput }}
-              value={hasta}
-              onChange={(e) => {
-                setHasta(e.target.value);
-                setPaginaVentas(1);
-              }}
+              value={filtros.hasta}
+              onChange={actualizarFiltro}
             />
           </div>
         </div>
 
         <div style={styles.filtrosActions}>
-          <button style={styles.btnSecundario} onClick={limpiarFiltros}>
+          <button style={styles.btnSecundario} onClick={limpiarFiltros} disabled={loading}>
             Limpiar
           </button>
 
@@ -758,7 +769,7 @@ export default function HistorialVentas() {
               />
             ) : (
             <>
-            <div style={styles.pagoEditorBox}>
+            {!esVendedor && <div style={styles.pagoEditorBox}>
               <div style={styles.pagoEditorHeader}>
                 <strong>Estado de pago</strong>
                 {!pagoEditOpen && (
@@ -854,7 +865,7 @@ export default function HistorialVentas() {
                   </div>
                 </div>
               )}
-            </div>
+            </div>}
 
             <div style={styles.detalleLista}>
               {ventaDetalle.detalles.map((item) => (
@@ -900,14 +911,16 @@ export default function HistorialVentas() {
             </div>
 
             <div style={styles.modalActions}>
-              <button
-                style={styles.btnPrincipal}
-                onClick={() => { setMensajeVenta(""); setVentaEditOpen(true); }}
-                disabled={eliminandoVenta || guardandoPago || pagoEditOpen}
-                type="button"
-              >
-                Modificar venta
-              </button>
+              {!esVendedor && (
+                <button
+                  style={styles.btnPrincipal}
+                  onClick={() => { setMensajeVenta(""); setVentaEditOpen(true); }}
+                  disabled={eliminandoVenta || guardandoPago || pagoEditOpen}
+                  type="button"
+                >
+                  Modificar venta
+                </button>
+              )}
 
               <button
                 style={styles.btnSecundario}
@@ -917,18 +930,20 @@ export default function HistorialVentas() {
                 Cerrar
               </button>
 
-              <button
-                style={styles.btnDanger}
-                onClick={eliminarVenta}
-                disabled={eliminandoVenta || guardandoPago}
-              >
-                <LoadingContent
-                  loading={eliminandoVenta}
-                  loadingText="Borrando..."
+              {!esVendedor && (
+                <button
+                  style={styles.btnDanger}
+                  onClick={eliminarVenta}
+                  disabled={eliminandoVenta || guardandoPago}
                 >
-                  Borrar venta
-                </LoadingContent>
-              </button>
+                  <LoadingContent
+                    loading={eliminandoVenta}
+                    loadingText="Borrando..."
+                  >
+                    Borrar venta
+                  </LoadingContent>
+                </button>
+              )}
 
               <button
                 style={styles.btnPrincipal}
@@ -952,6 +967,13 @@ const styles = {
     display: "flex",
     flexDirection: "column",
     gap: 16,
+  },
+  encabezado: {
+    alignItems: "center",
+    display: "flex",
+    flexWrap: "wrap",
+    gap: 8,
+    justifyContent: "space-between",
   },
   title: {
     margin: 0,

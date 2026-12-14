@@ -9,10 +9,14 @@ const ventasService = require("../services/ventas.service");
 
 const router = express.Router();
 
+function usuarioIdDelVendedor(user) {
+  return user.rol === "vendedor" ? user.id : undefined;
+}
+
 router.post("/", async (req, res) => {
   try {
     const dto = CrearVentaDto.from(req.body);
-    const venta = await ventasService.crearVenta(dto);
+    const venta = await ventasService.crearVenta(dto, req.user.id);
     res.json(venta);
   } catch (error) {
     handleControllerError(res, error, "Error creando venta", 400, {
@@ -23,7 +27,7 @@ router.post("/", async (req, res) => {
 
 router.get("/", async (req, res) => {
   try {
-    const ventas = await ventasService.listarVentas();
+    const ventas = await ventasService.listarVentas(usuarioIdDelVendedor(req.user));
     res.json(ventas);
   } catch (error) {
     handleControllerError(res, error, "Error obteniendo ventas");
@@ -33,7 +37,7 @@ router.get("/", async (req, res) => {
 router.get("/historial", async (req, res) => {
   try {
     const dto = HistorialVentasFiltroDto.from(req.query);
-    const historial = await ventasService.obtenerHistorial(dto);
+    const historial = await ventasService.obtenerHistorial(dto, usuarioIdDelVendedor(req.user));
     res.json(historial);
   } catch (error) {
     handleControllerError(res, error, "Error obteniendo historial de ventas");
@@ -42,7 +46,7 @@ router.get("/historial", async (req, res) => {
 
 router.get("/:id", async (req, res) => {
   try {
-    const venta = await ventasService.obtenerVentaPorId(req.params.id);
+    const venta = await ventasService.obtenerVentaPorId(req.params.id, usuarioIdDelVendedor(req.user));
     res.json(venta);
   } catch (error) {
     handleControllerError(res, error, "Error obteniendo detalle de venta");
