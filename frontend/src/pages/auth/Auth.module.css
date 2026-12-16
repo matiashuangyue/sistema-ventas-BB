@@ -25,15 +25,6 @@
   padding: 32px;
 }
 
-.provisioning {
-  width: min(100%, 480px);
-}
-
-.provisioningTitle {
-  margin: 0;
-  font-size: 20px;
-}
-
 .header {
   text-align: center;
 }

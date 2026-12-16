@@ -49,7 +49,7 @@ async function obtenerClientes({
   return data;
 }
 
-export default function Clientes() {
+export default function Clientes({ esVendedor }) {
   const [clientes, setClientes] = useState([]);
   const [busqueda, setBusqueda] = useState("");
   const [cargandoClientes, setCargandoClientes] = useState(true);
@@ -239,8 +239,8 @@ export default function Clientes() {
   return (
     <div style={styles.container}>
       <div style={styles.header}>
-        <h2 style={styles.title}>Clientes</h2>
-        <button style={styles.btnNuevo} onClick={abrirModalNuevo}>+ Nuevo</button>
+        <h2 style={styles.title}>{esVendedor ? "Mis clientes" : "Clientes"}</h2>
+        {!esVendedor && <button style={styles.btnNuevo} onClick={abrirModalNuevo}>+ Nuevo</button>}
       </div>
 
       <div style={styles.bloque}>
@@ -270,7 +270,7 @@ export default function Clientes() {
           <div key={cliente.id} style={styles.card}>
             <div style={styles.linea1}>
               <div style={styles.nombre}>{cliente.nombre}</div>
-              <button style={styles.btnEditar} onClick={() => abrirModalEditar(cliente)}>Editar</button>
+              {!esVendedor && <button style={styles.btnEditar} onClick={() => abrirModalEditar(cliente)}>Editar</button>}
             </div>
 
             <div style={styles.datosGrid}>

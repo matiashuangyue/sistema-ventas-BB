@@ -7,14 +7,22 @@ function soloAdmin(req, res, next) {
   return prohibirAcceso(res);
 }
 
-function permitirVendedor(rutas) {
+function adminOVendedor(req, res, next) {
+  if (req.user.rol === "admin" || req.user.rol === "vendedor") return next();
+  return prohibirAcceso(res);
+}
+
+function requierePermiso(permiso, consultaParaVender) {
   return (req, res, next) => {
     if (req.user.rol === "admin") return next();
-
-    const metodo = req.method === "HEAD" ? "GET" : req.method;
-    if (req.user.rol === "vendedor" && rutas[metodo]?.test(req.path)) return next();
+    if (req.user.rol === "vendedor") {
+      if (req.user.permisos?.[permiso] === true) return next();
+      if ((req.method === "GET" || req.method === "HEAD") && consultaParaVender?.test(req.path)) {
+        return next();
+      }
+    }
     return prohibirAcceso(res);
   };
 }
 
-module.exports = { permitirVendedor, soloAdmin };
+module.exports = { adminOVendedor, requierePermiso, soloAdmin };

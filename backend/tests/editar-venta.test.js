@@ -393,7 +393,7 @@ test("sin cliente no crea deuda ni saldo a favor al cambiar el total", async () 
 test("PATCH /ventas/:id entrega la venta completa y propaga conflictos como 409", async () => {
   const ruta = router.stack.find((capa) => capa.route?.path === "/:id" && capa.route.methods.patch);
   assert.ok(ruta, "Existe PATCH /ventas/:id");
-  const handler = ruta.route.stack[0].handle;
+  const handler = ruta.route.stack.at(-1).handle;
   const body = await borrador({ descuento: 20 });
   const respuesta = () => ({
     statusCode: 200,
@@ -402,13 +402,14 @@ test("PATCH /ventas/:id entrega la venta completa y propaga conflictos como 409"
     set() { return this; },
   });
   const ok = respuesta();
-  await handler({ params: { id: "20" }, body }, ok);
+  const req = { user: { rol: "admin" }, params: { id: "20" }, body };
+  await handler(req, ok);
   assert.equal(ok.statusCode, 200);
   assert.equal(ok.body.total, 330);
   assert.equal(ok.body.detalles.length, 2);
   assert.ok(ok.body.versionEdicion);
   const conflicto = respuesta();
-  await handler({ params: { id: "20" }, body }, conflicto);
+  await handler(req, conflicto);
   assert.equal(conflicto.statusCode, 409);
   assert.ok(conflicto.body.error);
 });

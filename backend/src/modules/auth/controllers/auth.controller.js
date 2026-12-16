@@ -34,13 +34,35 @@ router.post("/login", async (req, res) => {
   }
 });
 
-router.post("/vendedores", authMiddleware, soloAdmin, async (req, res) => {
+router.use("/vendedores", authMiddleware, soloAdmin);
+
+router.get("/vendedores", async (req, res) => {
+  try {
+    const vendedores = await authService.listarVendedores();
+    res.json(vendedores);
+  } catch (error) {
+    handleControllerError(res, error, "Error al consultar los vendedores");
+  }
+});
+
+router.post("/vendedores", async (req, res) => {
   try {
     const dto = RegistrarUsuarioDto.from(req.body);
     const vendedor = await authService.registrarVendedor(dto);
     res.status(201).json(vendedor);
   } catch (error) {
     handleControllerError(res, error, "Error interno al registrar vendedor");
+  }
+});
+
+router.patch("/vendedores/:id/permisos", async (req, res) => {
+  try {
+    const vendedor = await authService.actualizarPermisosVendedor(
+      req.params.id, req.body?.permisos, req.body?.clienteIds,
+    );
+    res.json(vendedor);
+  } catch (error) {
+    handleControllerError(res, error, "Error al actualizar los permisos del vendedor");
   }
 });
 

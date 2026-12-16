@@ -15,11 +15,13 @@ model Usuario {
   email     String?   @unique
   password  String
   rol       String
+  permisos  Json?
   activo    Boolean  @default(true)
   createdAt DateTime @default(now())
 
   ajustesCuenta AjusteCuentaCorriente[]
   ventas        Venta[]
+  clientesAsignados ClienteVendedor[]
 }
 
 model Cliente {
@@ -36,7 +38,19 @@ model Cliente {
   ventas Venta[]
   cobros Cobro[]
   ajustesCuenta AjusteCuentaCorriente[]
+  vendedores ClienteVendedor[]
 }
+
+model ClienteVendedor {
+  usuarioId Int
+  clienteId Int
+  usuario Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  cliente Cliente @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+
+  @@id([usuarioId, clienteId])
+  @@index([clienteId])
+}
+
 
 model Producto {
   id        Int      @id @default(autoincrement())

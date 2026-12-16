@@ -50,9 +50,9 @@ function obtenerRangoDia(fecha) {
   return { fecha, desde, hasta };
 }
 
-async function listarCobrosDelDia(fechaSolicitada) {
+async function listarCobrosDelDia(fechaSolicitada, vendedorId) {
   const { fecha, desde, hasta } = obtenerRangoDia(fechaSolicitada);
-  const items = await cobranzasRepository.findCobrosEntreFechas(desde, hasta);
+  const items = await cobranzasRepository.findCobrosEntreFechas(desde, hasta, vendedorId);
   const porFormaPago = new Map();
   let totalCentavos = 0;
 
@@ -298,7 +298,7 @@ function calcularTotalesResumen(clientes) {
   };
 }
 
-async function listarResumen(filtros = {}) {
+async function listarResumen(filtros = {}, vendedorId) {
   const soloConDeuda = normalizarBooleano(filtros.soloConDeuda);
 
   logger.info("Se inicia la consulta de resumen de cobranzas", {
@@ -310,6 +310,7 @@ async function listarResumen(filtros = {}) {
   const limit = normalizarEntero(filtros.limit, 10, { min: 1, max: 100 });
   const clientes = await cobranzasRepository.findClientesConCuenta(
     filtros.cliente,
+    vendedorId,
   );
 
   const resumen = clientes
@@ -355,12 +356,12 @@ async function listarResumen(filtros = {}) {
   };
 }
 
-async function obtenerCuentaCorriente(clienteId) {
+async function obtenerCuentaCorriente(clienteId, vendedorId, tx) {
   const id = validarId(clienteId, "cliente");
 
   logger.info(`Se inicia la consulta de cuenta corriente del cliente ${id}`);
 
-  const cliente = await cobranzasRepository.findClienteConCuenta(id);
+  const cliente = await cobranzasRepository.findClienteConCuenta(id, tx, vendedorId);
 
   if (!cliente) {
     logger.warn(`Cuenta corriente rechazada: cliente ${id} no encontrado`);
@@ -429,20 +430,32 @@ function validarDatosCobro(dto) {
   return { monto, formaPago, observaciones };
 }
 
-async function bloquearCuenta(tx, clienteId) {
+async function bloquearCuenta(tx, clienteId, vendedorId) {
   // Todos los cobros toman primero el cliente y luego sus ventas en orden de ID.
   // Asi tambien se espera a ediciones de ventas antes de comprobar el saldo neto.
-  await cobranzasRepository.lockCliente(tx, clienteId);
+  const filas = await cobranzasRepository.lockCliente(tx, clienteId, vendedorId);
+  if (vendedorId != null && !filas.length) throw new AppError("Cliente no encontrado", 404);
   await cobranzasRepository.lockVentasCliente(tx, clienteId);
-  const cliente = await cobranzasRepository.findClienteConCuenta(clienteId, tx);
+  const cliente = await cobranzasRepository.findSaldosParaCobro(tx, clienteId);
   if (!cliente) throw new AppError("Cliente no encontrado", 404);
-  return cliente;
+  if (vendedorId == null) return cliente;
+
+  // Los créditos generales limitan el cobro sin mostrarle al vendedor el saldo
+  // de toda la cuenta. Solo se puede imputar dinero a sus propias ventas.
+  return {
+    id: cliente.id,
+    ventas: cliente.ventas.filter((venta) => venta.usuarioId === vendedorId),
+    limiteCuenta: resumenCuenta(cliente).saldoPendiente,
+  };
 }
 
 function validarSaldoCobro(cliente, monto) {
   const saldo = resumenCuenta(cliente).saldoPendiente;
   if (saldo <= 0) throw new AppError("El cliente no tiene saldo pendiente");
   if (monto > saldo) throw new AppError("El cobro supera el saldo de la cuenta corriente");
+  if (cliente.limiteCuenta != null && monto > cliente.limiteCuenta) {
+    throw new AppError("Consultá con administración antes de registrar este cobro");
+  }
 }
 
 async function aplicarCobroVenta(tx, venta, datos) {
@@ -480,11 +493,11 @@ async function registrarAjuste(clienteId, dto, usuarioId = null) {
   });
 }
 
-async function registrarCobroCliente(clienteId, dto) {
+async function registrarCobroCliente(clienteId, dto, vendedorId) {
   const id = validarId(clienteId, "cliente");
   const datos = validarDatosCobro(dto);
   return cobranzasRepository.transaction(async (tx) => {
-    const cliente = await bloquearCuenta(tx, id);
+    const cliente = await bloquearCuenta(tx, id, vendedorId);
     validarSaldoCobro(cliente, datos.monto);
     let restante = datos.monto;
     const pendientes = cliente.ventas
@@ -497,6 +510,7 @@ async function registrarCobroCliente(clienteId, dto) {
       restante = redondearMonto(restante - monto);
     }
     if (restante > 0) {
+      if (vendedorId != null) throw new AppError("El cobro supera el saldo de tus ventas");
       await cobranzasRepository.createCobro(tx, {
         clienteId: id,
         ventaId: null,
@@ -504,20 +518,20 @@ async function registrarCobroCliente(clienteId, dto) {
         monto: restante,
       });
     }
-    return construirCuenta(await cobranzasRepository.findClienteConCuenta(id, tx));
+    return obtenerCuentaCorriente(id, vendedorId, tx);
   });
 }
 
-async function registrarCobro(dto) {
+async function registrarCobro(dto, vendedorId) {
   const ventaId = validarId(dto.ventaId, "venta");
   const datos = validarDatosCobro(dto);
 
   return cobranzasRepository.transaction(async (tx) => {
     // La primera lectura solo identifica al cliente; los importes se releen bloqueados.
-    const referencia = await cobranzasRepository.findVentaParaCobro(tx, ventaId);
+    const referencia = await cobranzasRepository.findVentaParaCobro(tx, ventaId, vendedorId);
     if (!referencia) throw new AppError("Venta no encontrada", 404);
     if (!referencia.clienteId) throw new AppError("La venta no tiene cliente asociado");
-    const cliente = await bloquearCuenta(tx, referencia.clienteId);
+    const cliente = await bloquearCuenta(tx, referencia.clienteId, vendedorId);
     const venta = cliente.ventas.find((item) => item.id === ventaId);
     if (!venta) throw new AppError("Venta no encontrada", 404);
     if (venta.saldoPendiente <= 0) throw new AppError("La venta ya esta pagada");
@@ -525,7 +539,7 @@ async function registrarCobro(dto) {
     validarSaldoCobro(cliente, datos.monto);
 
     await aplicarCobroVenta(tx, venta, datos);
-    return construirCuenta(await cobranzasRepository.findClienteConCuenta(cliente.id, tx));
+    return obtenerCuentaCorriente(cliente.id, vendedorId, tx);
   });
 }
 

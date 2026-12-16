@@ -2,7 +2,7 @@ const express = require("express");
 const cors = require("cors");
 
 const authMiddleware = require("./middlewares/auth.middleware");
-const { permitirVendedor, soloAdmin } = require("./middlewares/access.middleware");
+const { adminOVendedor, requierePermiso, soloAdmin } = require("./middlewares/access.middleware");
 const authController = require("./modules/auth/controllers/auth.controller");
 const clientesController = require("./modules/clientes/controllers/clientes.controller");
 const cobranzasController = require("./modules/cobranzas/controllers/cobranzas.controller");
@@ -26,19 +26,17 @@ function createApp() {
 
   app.use("/auth", authController);
 
-  app.use(authMiddleware);
-  app.use("/clientes", permitirVendedor({ GET: /^\/buscar\/?$/i }), clientesController);
-  app.use("/cobranzas", soloAdmin, cobranzasController);
-  app.use("/compras", soloAdmin, comprasController);
-  app.use("/listas-precio", soloAdmin, listasPrecioController);
+  app.use(authMiddleware, adminOVendedor);
+  app.use("/clientes", clientesController);
+  app.use("/cobranzas", requierePermiso("cobranzas"), cobranzasController);
+  app.use("/compras", requierePermiso("productos"), comprasController);
+  app.use("/listas-precio", requierePermiso("productos"), (req, res, next) =>
+    ["GET", "HEAD"].includes(req.method) ? next() : soloAdmin(req, res, next), listasPrecioController);
   app.use("/precios-variantes", soloAdmin, preciosVariantesController);
-  app.use("/productos", soloAdmin, productosController);
+  app.use("/productos", requierePermiso("productos"), productosController);
   app.use("/reportes", soloAdmin, reportesController);
-  app.use("/variantes", permitirVendedor({ GET: /^\/$/ }), variantesController);
-  app.use("/ventas", permitirVendedor({
-    GET: /^\/(?:historial\/?|\d+\/?)?$/i,
-    POST: /^\/$/,
-  }), ventasController);
+  app.use("/variantes", requierePermiso("productos", /^\/$/), variantesController);
+  app.use("/ventas", ventasController);
 
   return app;
 }

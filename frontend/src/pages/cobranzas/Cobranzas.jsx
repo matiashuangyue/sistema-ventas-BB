@@ -116,7 +116,7 @@ async function obtenerResumenCobranzas({
   return data;
 }
 
-export default function Cobranzas({ clienteInicialId = null, onVolverVenta }) {
+export default function Cobranzas({ clienteInicialId = null, onVolverVenta, esVendedor }) {
   const [busqueda, setBusqueda] = useState("");
   const [clientes, setClientes] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -326,7 +326,10 @@ export default function Cobranzas({ clienteInicialId = null, onVolverVenta }) {
   return (
     <div style={styles.container}>
       <div style={styles.header}>
-        <h2 style={styles.title}>Cobranzas</h2>
+        <div>
+          <h2 style={styles.title}>Cobranzas</h2>
+          {esVendedor && <p style={styles.detalleMuted}>Solo se muestran saldos y cobros de tus ventas a clientes asignados.</p>}
+        </div>
         <div style={styles.headerActions}>
           <form
             style={styles.listadoActions}
@@ -586,14 +589,16 @@ export default function Cobranzas({ clienteInicialId = null, onVolverVenta }) {
                 >
                   Registrar cobro
                 </button>
-                <button
-                  style={styles.btnSecundario}
-                  type="button"
-                  disabled={operacionAbierta}
-                  onClick={() => setOperacionCuenta({ tipo: "ajuste" })}
-                >
-                  Ajustar saldo
-                </button>
+                {!esVendedor && (
+                  <button
+                    style={styles.btnSecundario}
+                    type="button"
+                    disabled={operacionAbierta}
+                    onClick={() => setOperacionCuenta({ tipo: "ajuste" })}
+                  >
+                    Ajustar saldo
+                  </button>
+                )}
               </div>
 
               {avisoCuenta && <div style={styles.emptyInterno} role="status">{avisoCuenta}</div>}
@@ -607,10 +612,12 @@ export default function Cobranzas({ clienteInicialId = null, onVolverVenta }) {
                   <span>Cobrado</span>
                   <strong>{formatearMoneda(cuenta.resumen.totalCobrado)}</strong>
                 </div>
-                <div style={styles.resumenBox}>
-                  <span>Ajustes netos</span>
-                  <strong>{formatearMoneda(cuenta.resumen.totalAjustes || 0)}</strong>
-                </div>
+                {!esVendedor && (
+                  <div style={styles.resumenBox}>
+                    <span>Ajustes netos</span>
+                    <strong>{formatearMoneda(cuenta.resumen.totalAjustes || 0)}</strong>
+                  </div>
+                )}
                 <div style={styles.resumenBox}>
                   <span>Pendientes</span>
                   <strong>{cuenta.resumen.ventasPendientes}</strong>

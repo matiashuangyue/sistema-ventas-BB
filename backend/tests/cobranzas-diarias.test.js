@@ -152,11 +152,12 @@ test("GET /cobros entrega el listado y devuelve 400 para fechas invalidas", asyn
     status(codigo) { this.statusCode = codigo; return this; },
     json(body) { this.body = body; return this; },
   };
-  await handler({ query: { fecha: "2026-10-26" } }, respuesta);
+  const user = { id: 9, rol: "admin" };
+  await handler({ user, query: { fecha: "2026-10-26" } }, respuesta);
   assert.equal(respuesta.statusCode, 200);
   assert.equal(respuesta.headers["Cache-Control"], "no-store");
   assert.equal(respuesta.body.fecha, "2026-10-26");
-  await handler({ query: { fecha: "2026-02-30" } }, respuesta);
+  await handler({ user, query: { fecha: "2026-02-30" } }, respuesta);
   assert.equal(respuesta.statusCode, 400);
   assert.match(respuesta.body.error, /fecha valida/);
 });

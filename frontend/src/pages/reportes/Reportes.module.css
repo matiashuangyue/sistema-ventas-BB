@@ -1,0 +1,117 @@
+.filtros {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) repeat(2, minmax(160px, 1fr));
+  gap: 12px;
+}
+
+.acciones,
+.seleccion {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.acciones {
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+.seleccion {
+  justify-content: space-between;
+  color: var(--text-soft);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.error {
+  color: var(--danger);
+}
+
+.tabla {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.tabla th,
+.tabla td {
+  text-align: inherit;
+  padding: 12px 8px;
+}
+
+.tabla thead {
+  background: var(--surface-soft);
+  color: var(--text-soft);
+  font-size: 13px;
+}
+
+.tabla th:first-child {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.tabla tbody tr {
+  border-top: 1px solid var(--border);
+}
+
+.rol {
+  display: block;
+  font-size: 13px;
+  font-weight: 400;
+  margin-top: 3px;
+  color: var(--text-muted);
+}
+
+.rankings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 355px), 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 680px) {
+  .filtros {
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  }
+
+  .filtros > :first-child {
+    grid-column: 1 / -1;
+  }
+
+  .tabla thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .tabla tbody,
+  .tabla tr,
+  .tabla th {
+    display: block;
+  }
+
+  .tabla th,
+  .tabla td {
+    padding: 5px 0;
+  }
+
+  .tabla tr {
+    padding: 8px 0;
+  }
+
+  .tabla td {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .tabla td::before {
+    content: attr(data-label);
+    color: var(--text-soft);
+    text-align: left;
+  }
+}

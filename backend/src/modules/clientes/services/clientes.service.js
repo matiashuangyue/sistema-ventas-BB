@@ -65,14 +65,28 @@ async function crearCliente(dto) {
   return cliente;
 }
 
-async function listarClientes(query = {}) {
+function filtroAsignados(usuarioId) {
+  return usuarioId == null ? {} : { vendedores: { some: { usuarioId } } };
+}
+
+async function obtenerCliente(id, vendedorId) {
+  const clienteId = Number(id);
+  if (!Number.isInteger(clienteId) || clienteId < 1 || clienteId > 2147483647) {
+    throw new AppError("Cliente inválido");
+  }
+  const cliente = await clientesRepository.findCliente({ id: clienteId, ...filtroAsignados(vendedorId) });
+  if (!cliente) throw new AppError("Cliente no disponible", 404);
+  return cliente;
+}
+
+async function listarClientes(query = {}, vendedorId) {
   logger.info("Se inicia el listado de clientes");
 
   if (usaPaginacion(query)) {
     const page = normalizarEntero(query.page, 1, { min: 1, max: 100000 });
     const limit = normalizarEntero(query.limit, 25, { min: 1, max: 100 });
     const skip = (page - 1) * limit;
-    const where = crearFiltroListado(query);
+    const where = { ...crearFiltroListado(query), ...filtroAsignados(vendedorId) };
     const [total, clientes] = await clientesRepository.findClientesPage({
       where,
       skip,
@@ -115,14 +129,14 @@ async function listarClientes(query = {}) {
     };
   }
 
-  const clientes = await clientesRepository.findClientes();
+  const clientes = await clientesRepository.findClientes(filtroAsignados(vendedorId));
 
   logger.info(`Listado de clientes finalizado con ${clientes.length} registros`);
 
   return clientes;
 }
 
-async function buscarClientes(dto) {
+async function buscarClientes(dto, vendedorId) {
   logger.info(`Se inicia la busqueda de clientes con termino ${dto.q || "vacio"}`);
 
   if (!dto.q) {
@@ -130,7 +144,7 @@ async function buscarClientes(dto) {
     return [];
   }
 
-  const clientes = await clientesRepository.searchClientes(dto.q);
+  const clientes = await clientesRepository.searchClientes(dto.q, filtroAsignados(vendedorId));
 
   logger.info(`Busqueda de clientes finalizada con ${clientes.length} registros`);
 
@@ -157,4 +171,5 @@ module.exports = {
   buscarClientes,
   crearCliente,
   listarClientes,
+  obtenerCliente,
 };

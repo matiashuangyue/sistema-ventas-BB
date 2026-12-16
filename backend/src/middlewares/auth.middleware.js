@@ -1,7 +1,7 @@
 const jwt = require("jsonwebtoken");
 
 const env = require("../config/env");
-const authRepository = require("../modules/auth/repositories/auth.repository");
+const authService = require("../modules/auth/services/auth.service");
 
 async function authMiddleware(req, res, next) {
   res.set("Cache-Control", "no-store");
@@ -21,11 +21,10 @@ async function authMiddleware(req, res, next) {
     return res.status(401).json({ error: "No autorizado" });
   }
 
-  const usuario = await authRepository.findSessionUser(id);
-  if (!usuario?.activo) return res.status(401).json({ error: "No autorizado" });
+  const usuario = await authService.obtenerUsuarioDeSesion(id);
+  if (!usuario) return res.status(401).json({ error: "No autorizado" });
 
-  const { nombre, username, rol } = usuario;
-  req.user = { id, nombre, username, rol };
+  req.user = usuario;
   next();
 }
 

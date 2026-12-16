@@ -7,6 +7,7 @@ const CONSULTA_INICIAL = { cargando: true, saldo: null, error: "" };
 
 export default function AvisoDeudaCliente({
   cliente,
+  esVendedor,
   onAbrirCuentaCorriente,
   onConsultaFinalizada,
   deshabilitado = false,
@@ -113,7 +114,7 @@ export default function AvisoDeudaCliente({
   return (
     <>
       <div className={styles.aviso}>
-        <strong>Deuda anterior: {saldoFormateado}</strong>
+        <strong>{esVendedor ? "Saldo de tus ventas" : "Deuda anterior"}: {saldoFormateado}</strong>
         <button
           ref={botonCobranzaRef}
           className={styles.secundario}
@@ -141,6 +142,7 @@ export default function AvisoDeudaCliente({
           <strong>{saldoFormateado}</strong>. ¿Desea realizar una cobranza?
         </p>
         <p className={styles.aclaracion}>
+          {esVendedor && "El saldo solo incluye tus ventas con este cliente. "}
           Se abrirá su cuenta corriente. La venta en curso queda guardada para retomarla.
         </p>
         <div className={styles.acciones}>

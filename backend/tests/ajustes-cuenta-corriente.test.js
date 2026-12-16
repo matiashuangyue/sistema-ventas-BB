@@ -12,6 +12,14 @@ let consultas;
 let fallarCobro;
 let fallarAjuste;
 const fechaActual = new Date("2026-11-02T15:00:00Z");
+const usuarios = [
+  { id: 9, nombre: "Operador", username: "operador", rol: "admin", activo: true },
+  { id: 10, nombre: "Vendedor", username: "vendedor", rol: "vendedor", activo: true, permisos: { cobranzas: true } },
+  { id: 11, nombre: "Visitante", username: "visitante", rol: "visitante", activo: true },
+  { id: 12, nombre: "Inactivo", username: "inactivo", rol: "vendedor", activo: false },
+  { id: 13, nombre: "Sin cobranzas", username: "restringido", rol: "vendedor", activo: true, permisos: { cobranzas: false } },
+  { id: 14, nombre: "Anterior", username: "anterior", rol: "vendedor", activo: true, permisos: null },
+];
 
 function ventaCompleta(venta) {
   return structuredClone({
@@ -21,17 +29,28 @@ function ventaCompleta(venta) {
   });
 }
 
-function clienteCompleto(id) {
+function estaAsignado(clienteId, vendedorId) {
+  return vendedorId == null || estado.asignaciones.some(
+    (fila) => fila.clienteId === clienteId && fila.usuarioId === vendedorId,
+  );
+}
+
+function clienteCompleto(id, consulta) {
   const cliente = estado.clientes.find((item) => item.id === id);
-  if (!cliente) return null;
+  const vendedorId = consulta.where?.vendedores?.some.usuarioId;
+  if (!cliente || !estaAsignado(id, vendedorId)) return null;
+  const relaciones = consulta.include || consulta.select;
+  if (relaciones.cobros) assert.equal(relaciones.cobros.where.ventaId, null);
+  const autor = relaciones.ventas.where?.usuarioId;
   return structuredClone({
     ...cliente,
-    ventas: estado.ventas.filter((item) => item.clienteId === id).map(ventaCompleta),
-    ajustesCuenta: estado.ajustes.filter((item) => item.clienteId === id).map((item) => ({
-      ...item,
-      usuario: item.usuarioId ? { id: item.usuarioId, nombre: "Operador" } : null,
-    })),
-    cobros: estado.cobros.filter((item) => item.clienteId === id && item.ventaId === null),
+    ventas: estado.ventas.filter((item) => item.clienteId === id &&
+      (autor == null || item.usuarioId === autor)).map(ventaCompleta),
+    ajustesCuenta: estado.ajustes.filter((item) => relaciones.ajustesCuenta && item.clienteId === id).map((item) => {
+      const usuario = usuarios.find((fila) => fila.id === item.usuarioId);
+      return { ...item, usuario: usuario ? { id: usuario.id, nombre: usuario.nombre } : null };
+    }),
+    cobros: estado.cobros.filter((item) => relaciones.cobros && item.clienteId === id && item.ventaId === null),
   });
 }
 
@@ -43,34 +62,32 @@ const prismaDoble = {
   },
   async $queryRaw(strings, ...values) {
     consultas.push({ tipo: "lock", sql: strings.join("?"), values });
+    if (strings[0].includes('"ClienteVendedor"')) {
+      assert.match(strings.join("?"), /FOR SHARE OF cv/);
+      return estaAsignado(...values) ? [{ id: values[0] }] : [];
+    }
     return [];
   },
   usuario: {
     async findUnique({ where }) {
-      if (where.id === 9) {
-        return { id: 9, nombre: "Operador", username: "operador", rol: "admin", activo: true };
-      }
-      if (where.id === 10) {
-        return { id: 10, nombre: "Vendedor", username: "vendedor", rol: "vendedor", activo: true };
-      }
-      return null;
+      return usuarios.find((usuario) => usuario.id === where.id) ?? null;
     },
   },
   cliente: {
     async findUnique(consulta) {
       consultas.push({ tipo: "cliente", consulta });
-      assert.equal(consulta.include.cobros.where.ventaId, null, "Solo suma cobros generales por separado");
-      return clienteCompleto(consulta.where.id);
+      return clienteCompleto(consulta.where.id, consulta);
     },
     async findMany(consulta) {
-      assert.equal(consulta.include.cobros.where.ventaId, null);
-      return estado.clientes.map((cliente) => clienteCompleto(cliente.id));
+      return estado.clientes.map((cliente) => clienteCompleto(cliente.id, consulta)).filter(Boolean);
     },
   },
   venta: {
     async findUnique({ where }) {
       consultas.push({ tipo: "venta", id: where.id });
       const venta = estado.ventas.find((item) => item.id === where.id);
+      if (where.usuarioId != null && venta?.usuarioId !== where.usuarioId) return null;
+      if (!estaAsignado(venta?.clienteId, where.cliente?.vendedores?.some.usuarioId)) return null;
       return venta ? ventaCompleta(venta) : null;
     },
     async update({ where, data }) {
@@ -95,7 +112,14 @@ const prismaDoble = {
       return structuredClone(cobro);
     },
     async findMany({ where }) {
-      return structuredClone(estado.cobros.filter((item) => item.fecha >= where.fecha.gte && item.fecha < where.fecha.lt));
+      return structuredClone(estado.cobros.filter((item) => {
+        if (item.fecha < where.fecha.gte || item.fecha >= where.fecha.lt) return false;
+        if (!estaAsignado(item.clienteId, where.cliente?.vendedores?.some.usuarioId)) return false;
+        if (!where.venta) return true;
+        const venta = estado.ventas.find((fila) => fila.id === item.ventaId);
+        return venta?.usuarioId === where.venta.usuarioId &&
+          estaAsignado(venta.clienteId, where.venta.cliente?.vendedores?.some.usuarioId);
+      }));
     },
   },
   variante: {
@@ -114,7 +138,7 @@ const CrearAjusteCuentaDto = require("../src/modules/cobranzas/models/dtos/crear
 
 function venta(id, total, fecha, pagado = 0) {
   return {
-    id, clienteId: 4, fecha: new Date(fecha), subtotal: total, descuento: 0, total,
+    id, clienteId: 4, usuarioId: 10, fecha: new Date(fecha), subtotal: total, descuento: 0, total,
     montoPagado: pagado, saldoPendiente: total - pagado,
     formaPago: "CUENTA_CORRIENTE", estadoPago: pagado ? "PARCIAL" : "PENDIENTE",
   };
@@ -126,6 +150,7 @@ beforeEach(() => {
   fallarAjuste = false;
   estado = {
     clientes: [{ id: 4, nombre: "Cliente prueba" }, { id: 5, nombre: "Sin movimientos" }],
+    asignaciones: [{ clienteId: 4, usuarioId: 10 }, { clienteId: 5, usuarioId: 13 }],
     ventas: [venta(20, 100, "2026-10-20T15:00:00Z")],
     ajustes: [], cobros: [],
   };
@@ -295,6 +320,8 @@ async function clienteHttp(t) {
 const tokenVencido = jwt.sign({ id: 9, rol: "admin" }, env.jwtSecret, { expiresIn: -60 });
 const tokenAdmin = jwt.sign({ id: 9, rol: "admin" }, env.jwtSecret, { expiresIn: "1h" });
 const tokenVendedor = jwt.sign({ id: 10, rol: "vendedor" }, env.jwtSecret, { expiresIn: "1h" });
+const tokenRolDesconocido = jwt.sign({ id: 11, rol: "admin" }, env.jwtSecret, { expiresIn: "1h" });
+const tokenInactivo = jwt.sign({ id: 12, rol: "vendedor" }, env.jwtSecret, { expiresIn: "1h" });
 
 test("HTTP permite ajustes y cobros al administrador e identifica al autor de la sesión", async (t) => {
   const request = await clienteHttp(t);
@@ -322,15 +349,143 @@ test("HTTP permite ajustes y cobros al administrador e identifica al autor de la
   assert.equal(estado.cobros[0].ventaId, 20);
 });
 
-test("HTTP exige una sesión de administrador para registrar ajustes y cobros", async (t) => {
+test("HTTP limita resúmenes, pagos y cobros diarios a ventas propias de clientes asignados", async (t) => {
+  const request = await clienteHttp(t);
+  const authorization = `Bearer ${tokenVendedor}`;
+  estado.ventas.push(
+    { ...venta(21, 200, "2026-10-10T15:00:00Z", 25), usuarioId: 9 },
+    { ...venta(22, 300, "2026-10-11T15:00:00Z", 20), clienteId: 5 },
+    { ...venta(23, 400, "2026-10-12T15:00:00Z", 50), usuarioId: null },
+  );
+  estado.cobros = [[21, 4, 25], [22, 5, 20], [23, 4, 50], [null, 4, 30]]
+    .map(([ventaId, clienteId, monto], index) => ({
+      id: index + 1, ventaId, clienteId, monto, fecha: fechaActual, formaPago: "TARJETA",
+    }));
+  await service.registrarAjuste(4, { tipo: "DEBITO", monto: 10, motivo: "Corrección de cuenta" }, 9);
+  const otrasVentas = structuredClone(estado.ventas.slice(1));
+  const resumen = await request("/cobranzas/resumen?usuarioId=9", undefined, authorization);
+  assert.equal(resumen.status, 200);
+  assert.equal(resumen.body.total, 1);
+  assert.equal(resumen.body.items[0].id, 4);
+  assert.equal(resumen.body.items[0].saldoPendiente, 100);
+  assert.equal(resumen.body.items[0].totalVendido, 100);
+  assert.equal(resumen.body.items[0].cantidadAjustes, 0);
+  assert.deepEqual(resumen.body.totales, { saldoPendiente: 100, clientesConSaldo: 1, ventasPendientes: 1 });
+
+  const porCliente = await request("/cobranzas/clientes/4/cobros", {
+    monto: 30, formaPago: "EFECTIVO", usuarioId: 9, ventaId: 21,
+  }, authorization);
+  assert.equal(porCliente.status, 200);
+  assert.equal(porCliente.body.resumen.saldoPendiente, 70);
+  assert.deepEqual(porCliente.body.ventasPendientes.map(({ id }) => id), [20]);
+
+  const porVenta = await request("/cobranzas/cobros", {
+    ventaId: 20, monto: 70, formaPago: "TRANSFERENCIA",
+  }, authorization);
+  assert.equal(porVenta.status, 200);
+  assert.deepEqual(estado.ventas.slice(1), otrasVentas);
+  assert.deepEqual(estado.cobros.slice(-2).map(({ ventaId }) => ventaId), [20, 20]);
+  const cuenta = await request("/cobranzas/clientes/4/cuenta-corriente", undefined, authorization);
+  assert.equal(cuenta.status, 200);
+  assert.deepEqual(cuenta.body, porVenta.body);
+  assert.equal(cuenta.body.resumen.saldoPendiente, 0);
+  assert.equal(cuenta.body.resumen.totalCobrado, 100);
+  assert.equal(cuenta.body.resumen.totalAjustes, 0);
+  assert.deepEqual(cuenta.body.movimientos.map(({ ventaId }) => ventaId), [20, 20, 20]);
+
+  const listado = await request("/cobranzas/cobros?fecha=2026-11-02", undefined, authorization);
+  assert.equal(listado.status, 200);
+  assert.equal(listado.body.cantidadCobros, 2);
+  assert.equal(listado.body.totalCobrado, 100);
+  assert.deepEqual(listado.body.items.map(({ ventaId }) => ventaId), [20, 20]);
+  const caja = await request("/cobranzas/cobros?fecha=2026-11-02", undefined, `Bearer ${tokenAdmin}`);
+  assert.equal(caja.body.totalCobrado, 225);
+  assert.equal(caja.body.cantidadCobros, 6);
+});
+
+test("HTTP rechaza ajustes, cobros fuera de la asignación y ventas de otro autor con el mismo cliente", async (t) => {
+  const request = await clienteHttp(t);
+  const token = `Bearer ${tokenVendedor}`;
+  estado.ventas.push(
+    { ...venta(21, 200, fechaActual), usuarioId: 9 },
+    { ...venta(22, 300, fechaActual), clienteId: 5 },
+    { ...venta(23, 400, fechaActual), usuarioId: null },
+  );
+  const anterior = structuredClone(estado);
+  for (const [ruta, body, codigo] of [
+    ["/cobranzas/clientes/4/ajustes", { tipo: "CREDITO", monto: 10, motivo: "Bonificación" }, 403],
+    ["/cobranzas/clientes/5/cuenta-corriente", undefined, 404],
+    ["/cobranzas/clientes/5/cobros", { monto: 10, usuarioId: 13 }, 404],
+    ["/cobranzas/cobros", { ventaId: 22, monto: 10 }, 404],
+    ["/cobranzas/cobros", { ventaId: 21, usuarioId: 9, monto: 10 }, 404],
+    ["/cobranzas/cobros", { ventaId: 23, monto: 10 }, 404],
+    ["/cobranzas/clientes/4/cobros", { monto: 101 }, 400],
+  ]) {
+    const resultado = await request(ruta, body, token);
+    assert.equal(resultado.status, codigo, ruta);
+    assert.deepEqual(estado, anterior);
+  }
+
+  estado.asignaciones = [];
+  assert.equal((await request("/cobranzas/resumen", undefined, token)).body.total, 0);
+  assert.equal((await request("/cobranzas/clientes/4/cuenta-corriente", undefined, token)).status, 404);
+  assert.equal((await request("/cobranzas/cobros", { ventaId: 20, monto: 1 }, token)).status, 404);
+  assert.equal(estado.cobros.length, 0);
+});
+
+test("el cobro del vendedor respeta el saldo neto sin revelar ajustes generales", async (t) => {
+  const request = await clienteHttp(t);
+  const token = `Bearer ${tokenVendedor}`;
+  await service.registrarAjuste(4, { tipo: "CREDITO", monto: 80, motivo: "Crédito" }, 9);
+  const cuenta = await request("/cobranzas/clientes/4/cuenta-corriente", undefined, token);
+  assert.equal(cuenta.body.resumen.saldoPendiente, 100);
+  assert.equal(cuenta.body.movimientos.length, 1);
+  for (const ruta of ["/cobranzas/clientes/4/cobros", "/cobranzas/cobros"]) {
+    const resultado = await request(ruta, { ventaId: 20, monto: 21 }, token);
+    assert.equal(resultado.status, 400);
+    assert.match(resultado.body.error, /administración/);
+    assert.doesNotMatch(resultado.body.error, /20|80|cr[eé]dito|ajuste/i);
+  }
+  assert.equal(estado.cobros.length, 0);
+  const aceptado = await request("/cobranzas/clientes/4/cobros", { monto: 20 }, token);
+  assert.equal(aceptado.status, 200);
+  assert.equal(aceptado.body.resumen.saldoPendiente, 80);
+  assert.equal((await service.obtenerCuentaCorriente(4)).resumen.saldoPendiente, 0);
+});
+
+test("HTTP bloquea todas las rutas de cobranzas al vendedor con permiso revocado o sin configurar", async (t) => {
+  const request = await clienteHttp(t);
+  const anterior = structuredClone(estado);
+  for (const id of [13, 14]) {
+    // La autorización vigente se consulta en la base, incluso con un token anterior.
+    const token = jwt.sign({ id, rol: "vendedor", permisos: { cobranzas: true } }, env.jwtSecret, { expiresIn: "1h" });
+    for (const [ruta, body] of [
+      ["/cobranzas/resumen"],
+      ["/cobranzas/clientes/4/cuenta-corriente"],
+      ["/cobranzas/cobros?fecha=2026-11-02"],
+      ["/cobranzas/clientes/4/ajustes", { tipo: "DEBITO", monto: 10, motivo: "Saldo anterior" }],
+      ["/cobranzas/clientes/4/cobros", { monto: 10, formaPago: "EFECTIVO" }],
+      ["/cobranzas/cobros", { ventaId: 20, monto: 10, formaPago: "EFECTIVO" }],
+    ]) {
+      const respuesta = await request(ruta, body, `Bearer ${token}`);
+      assert.equal(respuesta.status, 403, `Usuario ${id} en ${ruta}`);
+    }
+  }
+  assert.deepEqual(estado, anterior);
+});
+
+test("HTTP rechaza consultas, ajustes y cobros con sesión inválida, inactiva o rol desconocido", async (t) => {
   const request = await clienteHttp(t);
   const anterior = structuredClone(estado);
   for (const [authorization, status] of [
     [undefined, 401],
     [`Bearer ${tokenVencido}`, 401],
     ["Bearer token-invalido", 401],
-    [`Bearer ${tokenVendedor}`, 403],
+    [`Bearer ${tokenInactivo}`, 401],
+    [`Bearer ${tokenRolDesconocido}`, 403],
   ]) {
+    const resumen = await request("/cobranzas/resumen", undefined, authorization);
+    assert.equal(resumen.status, status);
     const ajuste = await request("/cobranzas/clientes/4/ajustes",
       { tipo: "DEBITO", monto: 10, motivo: "Saldo anterior" }, authorization);
     const cobro = await request("/cobranzas/clientes/4/cobros",

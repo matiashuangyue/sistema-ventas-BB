@@ -4,6 +4,7 @@ class HistorialVentasFiltroDto {
     this.hasta = query.hasta;
     this.cliente =
       typeof query.cliente === "string" ? query.cliente.trim() : "";
+    this.autor = query.autor;
     this.page = query.page;
     this.limit = query.limit;
   }

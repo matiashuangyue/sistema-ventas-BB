@@ -4,6 +4,8 @@ class RegistrarUsuarioDto {
     this.username =
       typeof body.username === "string" ? body.username.trim().toLowerCase() : "";
     this.password = typeof body.password === "string" ? body.password : "";
+    this.permisos = body.permisos;
+    this.clienteIds = body.clienteIds;
     this.email =
       typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
     this.codigoInvitacion =

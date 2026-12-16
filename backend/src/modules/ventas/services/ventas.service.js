@@ -164,12 +164,52 @@ function esIdValido(valor) {
   return Number.isInteger(valor) && valor > 0 && valor <= 2147483647;
 }
 
+function redondearImporte(valor) {
+  return Math.round((Number(valor) + Number.EPSILON) * 100) / 100;
+}
+
+function validarLineasVendedor(items) {
+  if (items.some((i) => !esIdValido(Number(i.varianteId)) || !esIdValido(Number(i.cantidad)))) {
+    throw new AppError("Revisá los productos y las cantidades de la venta.");
+  }
+  if (new Set(items.map((i) => Number(i.varianteId))).size !== items.length) {
+    throw new AppError("Ingresá cada producto una sola vez con la cantidad total.");
+  }
+}
+
+function protegerDescuento(venta) {
+  if (venta.descuento > 0 || venta.detalles.some((item) => item.descuentoItem > 0)) {
+    throw new AppError("Solo administración puede modificar o borrar una venta con descuento.", 403);
+  }
+}
+
+async function validarEdicionVendedor(tx, venta, dto) {
+  protegerDescuento(venta);
+  if (dto.descuento !== venta.descuento) {
+    throw new AppError("Solo administración puede cambiar el descuento.", 403);
+  }
+  validarLineasVendedor(dto.items);
+  for (const item of dto.items) {
+    const original = venta.detalles.find((d) => d.varianteId === item.varianteId);
+    // Respetar el precio histórico de las líneas que no cambiaron de cantidad.
+    let precio = original?.precioUnitario;
+    if (!original || original.cantidad !== item.cantidad) {
+      const [nivel] = await ventasRepository.findPreciosDisponibles(tx, item.varianteId, item.cantidad);
+      if (!nivel) throw new AppError("No hay precio de lista para esa cantidad.");
+      precio = redondearImporte(nivel.precio);
+    }
+    if (item.precioUnitario !== precio) {
+      throw new AppError("No podés cambiar el precio. Volvé a abrir la venta para revisar la lista vigente.", 403);
+    }
+  }
+}
+
 function esMontoValido(valor) {
   return typeof valor === "number" && Number.isFinite(valor) && valor >= 0 &&
     Number.isSafeInteger(Math.round(valor * 100));
 }
 
-async function actualizarVenta(id, dto) {
+async function actualizarVenta(id, dto, autorId) {
   const ventaId = Number(id);
   if (!esIdValido(ventaId)) throw new AppError("ID de venta invalido");
   if (!Array.isArray(dto.items) || dto.items.length === 0) {
@@ -193,11 +233,12 @@ async function actualizarVenta(id, dto) {
   try {
     const resultado = await ventasRepository.transaction(async (tx) => {
       await ventasRepository.lockVenta(tx, ventaId);
-      const venta = await ventasRepository.findVentaByIdInTransaction(tx, ventaId);
+      const venta = await ventasRepository.findVentaByIdInTransaction(tx, ventaId, autorId);
       if (!venta) throw new AppError("Venta no encontrada", 404);
       if (dto.version !== conVersionEdicion(venta).versionEdicion) {
         throw new AppError("La venta cambio mientras la editabas. Volve a abrirla para ver los datos actuales", 409);
       }
+      if (autorId != null) await validarEdicionVendedor(tx, venta, dto);
 
       const detallesOriginales = new Map(venta.detalles.map((item) => [item.id, item]));
       const idsConservados = new Set();
@@ -282,7 +323,7 @@ async function actualizarVenta(id, dto) {
   }
 }
 
-async function crearVenta(dto, usuarioId = null) {
+async function crearVenta(dto, usuarioId = null, rol) {
   logger.info(
     `Se inicia la creacion de venta para cliente ${dto.clienteId || "consumidor final"} con ${dto.items.length} items`,
   );
@@ -290,6 +331,15 @@ async function crearVenta(dto, usuarioId = null) {
   if (!Array.isArray(dto.items) || dto.items.length === 0) {
     logger.warn("Creacion de venta rechazada: no se recibieron items");
     throw new AppError("La venta debe incluir items");
+  }
+
+  if (rol === "vendedor") {
+    if (dto.descuento !== 0 || Number(dto.aumentoPorcentaje ?? 0) !== 0 ||
+        dto.items.some((i) => i.precioEditado != null)) {
+      throw new AppError("Solo administración puede aplicar descuentos o cambiar precios.", 403);
+    }
+    if (dto.clienteId != null && !esIdValido(dto.clienteId)) throw new AppError("Cliente inválido");
+    validarLineasVendedor(dto.items);
   }
 
   if (!Number.isFinite(dto.descuento) || dto.descuento < 0) {
@@ -306,7 +356,6 @@ async function crearVenta(dto, usuarioId = null) {
     throw new AppError("El aumento debe ser un porcentaje mayor o igual a 0");
   }
   const aumentoPorcentaje = Number(porcentajeRecibido);
-  const redondearImporte = (valor) => Math.round((Number(valor) + Number.EPSILON) * 100) / 100;
   const items = dto.items.map((item) => {
     if (item.precioEditado == null) return item;
     if (!["number", "string"].includes(typeof item.precioEditado) ||
@@ -321,6 +370,10 @@ async function crearVenta(dto, usuarioId = null) {
       // Los cobros generales bloquean primero al cliente y luego sus ventas.
       // El alta debe esperar ese bloqueo para no aparecer a mitad de un cobro.
       if (dto.clienteId) {
+        if (rol === "vendedor") {
+          const asignacion = await ventasRepository.lockAsignacion(tx, usuarioId, dto.clienteId);
+          if (!asignacion.length) throw new AppError("El cliente no está asignado a tu cuenta.", 403);
+        }
         await ventasRepository.lockCliente(tx, dto.clienteId);
       }
       let subtotal = 0;
@@ -462,38 +515,49 @@ async function crearVenta(dto, usuarioId = null) {
   return ventaFinal;
 }
 
-function ventasDelUsuario(usuarioId) {
-  return usuarioId == null ? {} : { usuarioId };
-}
-
-async function listarVentas(usuarioId) {
+async function listarVentas(autorId) {
   logger.info("Se inicia el listado de ventas");
 
-  const ventas = await ventasRepository.findVentas(ventasDelUsuario(usuarioId));
+  const ventas = await ventasRepository.findVentas(autorId);
 
   logger.info(`Listado de ventas finalizado con ${ventas.length} registros`);
 
   return ventas;
 }
 
-function crearWhereHistorial(dto, usuarioId) {
-  const where = ventasDelUsuario(usuarioId);
+function listarVendedores() {
+  return ventasRepository.findVendedores();
+}
+
+function filtroAutor(autor) {
+  if (autor == null || autor === "") return {};
+  if (autor === "sin-autor") return { usuarioId: null };
+  if (autor === "vendedor" || autor === "admin") return { usuario: { rol: autor } };
+
+  if (typeof autor !== "string" || !/^[1-9]\d*$/.test(autor) || !esIdValido(Number(autor))) {
+    throw new AppError("El filtro de autor de la venta es inválido");
+  }
+  return { usuarioId: Number(autor) };
+}
+
+function crearFiltroVentas(dto, usuarioId) {
+  const where = usuarioId == null ? filtroAutor(dto.autor) : { usuarioId };
 
   if (dto.desde || dto.hasta) {
-    const zonaHoraria = usuarioId == null ? "Z" : "-03:00";
     where.fecha = {};
 
     if (dto.desde) {
-      where.fecha.gte = new Date(`${dto.desde}T00:00:00.000${zonaHoraria}`);
+      where.fecha.gte = new Date(`${dto.desde}T00:00:00.000-03:00`);
     }
 
     if (dto.hasta) {
-      where.fecha.lte = new Date(`${dto.hasta}T23:59:59.999${zonaHoraria}`);
+      where.fecha.lte = new Date(`${dto.hasta}T23:59:59.999-03:00`);
     }
   }
 
   if (dto.cliente) {
     where.cliente = {
+      ...(usuarioId != null && { vendedores: { some: { usuarioId } } }),
       nombre: {
         contains: dto.cliente,
         mode: "insensitive",
@@ -509,10 +573,13 @@ function usaPaginacionHistorial(dto = {}) {
 }
 
 function mapHistorialVenta(venta) {
+  const sinAsignacion = venta.cliente?.vendedores?.length === 0;
   return {
     id: venta.id,
     fecha: venta.fecha,
-    cliente: venta.cliente ? venta.cliente.nombre : "Consumidor Final",
+    usuario: venta.usuario,
+    cliente: sinAsignacion ? "Cliente sin asignación" : venta.cliente?.nombre ?? "Consumidor Final",
+    ...(sinAsignacion && { sinDetalle: true }),
     subtotal: venta.subtotal,
     descuento: venta.descuento,
     total: venta.total,
@@ -528,20 +595,20 @@ function mapHistorialVenta(venta) {
   };
 }
 
-async function obtenerHistorial(dto, usuarioId) {
+async function obtenerHistorial(dto, autorId) {
   logger.info("Se inicia la consulta de historial de ventas", {
     desde: dto.desde || null,
     hasta: dto.hasta || null,
     cliente: dto.cliente || null,
   });
 
-  const where = crearWhereHistorial(dto, usuarioId);
+  const where = crearFiltroVentas(dto, autorId);
 
   if (usaPaginacionHistorial(dto)) {
     const page = normalizarEntero(dto.page, 1, { min: 1, max: 100000 });
     const limit = normalizarEntero(dto.limit, 10, { min: 1, max: 100 });
     const { ventas, page: paginaActual, total, totalPages, totalVendido } =
-      await ventasRepository.findVentasHistorialPage({ where, page, limit });
+      await ventasRepository.findVentasHistorialPage({ where, page, limit, autorId });
     const historial = ventas.map(mapHistorialVenta);
 
     logger.info(
@@ -554,13 +621,11 @@ async function obtenerHistorial(dto, usuarioId) {
       limit,
       total,
       totalPages,
-      ...(totalVendido != null && { totalVendido: redondearMonto(totalVendido) }),
+      totalVendido: redondearMonto(totalVendido),
     };
   }
 
-  const ventas = await ventasRepository.findVentasHistorial(
-    where,
-  );
+  const ventas = await ventasRepository.findVentasHistorial(where, autorId);
 
   const historial = ventas.map(mapHistorialVenta);
 
@@ -569,13 +634,13 @@ async function obtenerHistorial(dto, usuarioId) {
   return historial;
 }
 
-async function obtenerVentaPorId(id, usuarioId) {
+async function obtenerVentaPorId(id, autorId) {
   logger.info(`Se inicia la busqueda de venta ${id}`);
 
   const ventaId = Number(id);
   if (!esIdValido(ventaId)) throw new AppError("ID de venta invalido");
 
-  const venta = await ventasRepository.findVentaById({ id: ventaId, ...ventasDelUsuario(usuarioId) });
+  const venta = await ventasRepository.findVentaById(ventaId, autorId);
 
   if (!venta) {
     logger.warn(`Busqueda de venta sin resultados para id ${id}`);
@@ -587,7 +652,7 @@ async function obtenerVentaPorId(id, usuarioId) {
   return conVersionEdicion(venta);
 }
 
-async function actualizarPagoVenta(id, dto) {
+async function actualizarPagoVenta(id, dto, autorId) {
   const ventaId = Number(id);
 
   logger.info(`Se inicia la actualizacion de pago de venta ${id}`);
@@ -599,7 +664,7 @@ async function actualizarPagoVenta(id, dto) {
 
   const ventaActualizada = await ventasRepository.transaction(async (tx) => {
     await ventasRepository.lockVenta(tx, ventaId);
-    const venta = await ventasRepository.findVentaByIdInTransaction(tx, ventaId);
+    const venta = await ventasRepository.findVentaByIdInTransaction(tx, ventaId, autorId);
 
     if (!venta) {
       throw new AppError("Venta no encontrada", 404);
@@ -645,7 +710,7 @@ async function actualizarPagoVenta(id, dto) {
   return conVersionEdicion(ventaActualizada);
 }
 
-async function eliminarVenta(id) {
+async function eliminarVenta(id, autorId) {
   const ventaId = Number(id);
 
   logger.info(`Se inicia la eliminacion de venta ${id}`);
@@ -657,11 +722,12 @@ async function eliminarVenta(id) {
 
   const resultado = await ventasRepository.transaction(async (tx) => {
     await ventasRepository.lockVenta(tx, ventaId);
-    const venta = await ventasRepository.findVentaWithDetalles(tx, ventaId);
+    const venta = await ventasRepository.findVentaWithDetalles(tx, ventaId, autorId);
 
     if (!venta) {
       return null;
     }
+    if (autorId != null) protegerDescuento(venta);
 
     await ventasRepository.updateStockVariantesByDeltas(
       tx,
@@ -688,8 +754,10 @@ async function eliminarVenta(id) {
 module.exports = {
   actualizarVenta,
   actualizarPagoVenta,
+  crearFiltroVentas,
   crearVenta,
   eliminarVenta,
+  listarVendedores,
   listarVentas,
   obtenerHistorial,
   obtenerVentaPorId,

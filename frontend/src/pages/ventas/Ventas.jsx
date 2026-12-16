@@ -21,14 +21,14 @@ const BORRADOR_INICIAL = {
   observacionesPago: "",
 };
 
-function leerBorradorVenta(claveBorrador) {
+function leerBorradorVenta(claveBorrador, esVendedor) {
   try {
     const raw = localStorage.getItem(claveBorrador);
     if (!raw) return BORRADOR_INICIAL;
 
     const borrador = JSON.parse(raw);
 
-    return {
+    const recuperado = {
       ...BORRADOR_INICIAL,
       ...borrador,
       carrito: Array.isArray(borrador.carrito) ? borrador.carrito : [],
@@ -45,6 +45,17 @@ function leerBorradorVenta(claveBorrador) {
       montoPagadoManual: Boolean(borrador.montoPagadoManual),
       observacionesPago: borrador.observacionesPago || "",
     };
+    if (esVendedor) {
+      // Una asignación pudo cambiar desde la última vez que se guardó la venta.
+      const id = borrador.clienteId ?? borrador.clienteSeleccionado?.id;
+      recuperado.clienteId = Number.isSafeInteger(id) && id > 0 ? id : null;
+      recuperado.clienteBusqueda = "";
+      recuperado.clienteSeleccionado = null;
+      recuperado.descuento = 0;
+      recuperado.aumentoPorcentaje = "0";
+      recuperado.carrito = recuperado.carrito.map((item) => ({ ...item, precioEditado: null }));
+    }
+    return recuperado;
   } catch (error) {
     console.error("No se pudo recuperar el borrador de venta", error);
     localStorage.removeItem(claveBorrador);
@@ -58,6 +69,7 @@ function ventaTieneDatos(borrador) {
     Boolean(String(borrador.busqueda || "").trim()) ||
     Boolean(String(borrador.clienteBusqueda || "").trim()) ||
     Boolean(borrador.clienteSeleccionado) ||
+    Boolean(borrador.clienteId) ||
     Number(borrador.descuento || 0) > 0 ||
     Number(borrador.aumentoPorcentaje || 0) !== 0 ||
     String(borrador.formaPago || BORRADOR_INICIAL.formaPago) !== BORRADOR_INICIAL.formaPago ||
@@ -79,13 +91,13 @@ export default function Ventas({ esVendedor, usuarioId, onAbrirCuentaCorriente }
     ? `${VENTA_DRAFT_STORAGE_KEY}:${usuarioId}`
     : VENTA_DRAFT_STORAGE_KEY;
   const buscadorRef = useRef(null);
-  const [borradorInicial] = useState(() => leerBorradorVenta(claveBorrador));
+  const [borradorInicial] = useState(() => leerBorradorVenta(claveBorrador, esVendedor));
   const carritoRef = useRef(borradorInicial.carrito);
 
   const [variantes, setVariantes] = useState([]);
   const [busqueda, setBusqueda] = useState(borradorInicial.busqueda);
   const [carrito, setCarrito] = useState(borradorInicial.carrito);
-  const [descuento, setDescuento] = useState(
+  const [descuentoManual, setDescuento] = useState(
     borradorInicial.descuento,
   );
   const [aumentoPorcentaje, setAumentoPorcentaje] = useState(
@@ -101,9 +113,13 @@ export default function Ventas({ esVendedor, usuarioId, onAbrirCuentaCorriente }
   const [clienteSeleccionado, setClienteSeleccionado] = useState(
     borradorInicial.clienteSeleccionado,
   );
+  const [clienteGuardadoId, setClienteGuardadoId] = useState(esVendedor ? borradorInicial.clienteId : null);
+  const [errorAsignacion, setErrorAsignacion] = useState("");
+  const clienteAsignadoId = esVendedor ? clienteSeleccionado?.id ?? clienteGuardadoId : null;
+  const verificandoCliente = Boolean(clienteGuardadoId);
   const [clienteDeudaConsultadaId, setClienteDeudaConsultadaId] = useState(null);
   const consultandoDeuda = Boolean(
-    !esVendedor && clienteSeleccionado && clienteDeudaConsultadaId !== clienteSeleccionado.id,
+    onAbrirCuentaCorriente && clienteSeleccionado && clienteDeudaConsultadaId !== clienteSeleccionado.id,
   );
   const [formaPago, setFormaPago] = useState(
     borradorInicial.formaPago,
@@ -115,7 +131,7 @@ export default function Ventas({ esVendedor, usuarioId, onAbrirCuentaCorriente }
     borradorInicial.montoPagadoManual,
   );
   const [observacionesPago, setObservacionesPago] = useState(
-    borradorInicial.observacionesPago,
+    verificandoCliente ? "" : borradorInicial.observacionesPago,
   );
   const [borradorVisible, setBorradorVisible] = useState(
     ventaTieneDatos(borradorInicial),
@@ -159,18 +175,57 @@ export default function Ventas({ esVendedor, usuarioId, onAbrirCuentaCorriente }
   }, []);
 
   useEffect(() => {
+    if (!clienteAsignadoId) return;
+    let controller;
+    async function verificarCliente() {
+      controller?.abort();
+      controller = new AbortController();
+      const { signal } = controller;
+      try {
+        const res = await apiFetch(`${API}/clientes/${clienteAsignadoId}`, { signal });
+        if (!res.ok) {
+          throw new Error([403, 404].includes(res.status)
+            ? "El cliente ya no está asignado a tu cuenta."
+            : "No se pudo verificar el cliente. Volvé a buscarlo.");
+        }
+        const cliente = await res.json();
+        if (signal.aborted) return;
+        setClienteSeleccionado(cliente);
+        setClienteBusqueda(cliente.nombre);
+        if (clienteGuardadoId) setObservacionesPago(borradorInicial.observacionesPago);
+        setClienteGuardadoId(null);
+        setErrorAsignacion("");
+      } catch (error) {
+        if (signal.aborted) return;
+        setClienteSeleccionado(null);
+        setClienteGuardadoId(null);
+        setClienteDeudaConsultadaId(null);
+        setClienteBusqueda("");
+        setClientesEncontrados([]);
+        setObservacionesPago("");
+        setErrorAsignacion(error.message || "No se pudo verificar el cliente.");
+      }
+    }
+    if (clienteGuardadoId) verificarCliente();
+    window.addEventListener("focus", verificarCliente);
+    return () => {
+      controller?.abort();
+      window.removeEventListener("focus", verificarCliente);
+    };
+  }, [clienteAsignadoId, clienteGuardadoId, borradorInicial.observacionesPago]);
+
+  useEffect(() => {
     const borrador = {
       busqueda,
       carrito,
-      descuento,
+      descuento: descuentoManual,
       aumentoPorcentaje,
       cantidadesBusqueda,
-      clienteBusqueda,
-      clienteSeleccionado,
+      ...(esVendedor ? { clienteId: clienteAsignadoId } : { clienteBusqueda, clienteSeleccionado }),
       formaPago,
       montoPagado,
       montoPagadoManual,
-      observacionesPago,
+      observacionesPago: verificandoCliente ? borradorInicial.observacionesPago : observacionesPago,
     };
 
     try {
@@ -191,7 +246,11 @@ export default function Ventas({ esVendedor, usuarioId, onAbrirCuentaCorriente }
     claveBorrador,
     busqueda,
     carrito,
-    descuento,
+    descuentoManual,
+    esVendedor,
+    clienteAsignadoId,
+    verificandoCliente,
+    borradorInicial.observacionesPago,
     aumentoPorcentaje,
     cantidadesBusqueda,
     clienteBusqueda,
@@ -203,28 +262,30 @@ export default function Ventas({ esVendedor, usuarioId, onAbrirCuentaCorriente }
   ]);
 
   useEffect(() => {
-  const texto = clienteBusqueda.trim();
-
-  if (!texto) {
-    setClientesEncontrados([]);
-    return;
-  }
-
-  const timeout = setTimeout(async () => {
-    try {
-      const res = await apiFetch(
-        `${API}/clientes/buscar?q=${encodeURIComponent(texto)}`
-      );
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Error buscando clientes");
-      setClientesEncontrados(data);
-    } catch (error) {
-      console.error(error);
+    const texto = clienteBusqueda.trim();
+    if (!texto || clienteSeleccionado) return;
+    let controller;
+    function buscar() {
+      controller?.abort();
+      controller = new AbortController();
+      const { signal } = controller;
+      setClientesEncontrados([]);
+      apiFetch(`${API}/clientes/buscar?q=${encodeURIComponent(texto)}`, { signal })
+        .then(async (res) => {
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || "Error buscando clientes");
+          if (!signal.aborted) setClientesEncontrados(data);
+        })
+        .catch((error) => { if (!signal.aborted) console.error(error); });
     }
-  }, 300);
-
-  return () => clearTimeout(timeout);
-}, [clienteBusqueda]);
+    const timeout = setTimeout(buscar, 300);
+    if (esVendedor) window.addEventListener("focus", buscar);
+    return () => {
+      clearTimeout(timeout);
+      controller?.abort();
+      window.removeEventListener("focus", buscar);
+    };
+  }, [clienteBusqueda, clienteSeleccionado, esVendedor]);
 
   function normalizarRespuestaVariantes(data) {
     if (Array.isArray(data)) return data;
@@ -323,6 +384,8 @@ export default function Ventas({ esVendedor, usuarioId, onAbrirCuentaCorriente }
     setCantidadesBusqueda({});
     setClienteBusqueda("");
     setClienteSeleccionado(null);
+    setClienteGuardadoId(null);
+    setErrorAsignacion("");
     setClienteDeudaConsultadaId(null);
     setClientesEncontrados([]);
     setFormaPago(BORRADOR_INICIAL.formaPago);
@@ -539,6 +602,9 @@ export default function Ventas({ esVendedor, usuarioId, onAbrirCuentaCorriente }
       return variante && !calcularPrecioItem(item, variante, aumentoPorcentaje).valido;
     }) ? "El aumento genera un importe inválido. Revisá el porcentaje y los precios." : "";
   const subtotal = errorAumento ? 0 : subtotalCalculado;
+  const ventaOcupada = confirmandoVenta || cargandoVariantesCarrito || consultandoDeuda ||
+    verificandoCliente || Boolean(errorAsignacion) || Boolean(errorAumento);
+  const descuento = esVendedor ? 0 : descuentoManual;
   const total = Math.max(0, redondearMonto(subtotal - descuento));
   const montoPagadoNumerico =
     formaPago === "CUENTA_CORRIENTE" ? 0 : Number(montoPagado || 0);
@@ -557,7 +623,7 @@ export default function Ventas({ esVendedor, usuarioId, onAbrirCuentaCorriente }
   }, [formaPago, montoPagadoManual, total]);
 
   async function confirmarVenta() {
-    if (confirmandoVenta || consultandoDeuda) {
+    if (ventaOcupada) {
       return;
     }
 
@@ -566,22 +632,12 @@ export default function Ventas({ esVendedor, usuarioId, onAbrirCuentaCorriente }
       return;
     }
 
-    if (cargandoVariantesCarrito) {
-      alert("Espera a que terminen de cargar los productos del carrito");
-      return;
-    }
-
     const itemsInvalidos = carrito.some(
-      (item) => !item.cantidad || Number(item.cantidad) <= 0
+      (item) => !Number.isSafeInteger(Number(item.cantidad)) || Number(item.cantidad) <= 0
     );
 
     if (itemsInvalidos) {
       alert("Hay cantidades inválidas en el carrito");
-      return;
-    }
-
-    if (errorAumento) {
-      alert(errorAumento);
       return;
     }
 
@@ -621,14 +677,14 @@ export default function Ventas({ esVendedor, usuarioId, onAbrirCuentaCorriente }
         body: JSON.stringify({
             clienteId: clienteSeleccionado?.id || null,
             descuento,
-            aumentoPorcentaje: aumentoNumerico,
+            aumentoPorcentaje: esVendedor ? 0 : aumentoNumerico,
             formaPago,
             montoPagado: montoPagadoNumerico,
             observacionesPago: observacionesPago.trim(),
             items: carrito.map((item) => ({
               varianteId: item.varianteId,
               cantidad: Number(item.cantidad),
-              precioEditado: item.precioEditado ?? null,
+              ...(!esVendedor && { precioEditado: item.precioEditado ?? null }),
             })),
         }),
       });
@@ -660,9 +716,7 @@ export default function Ventas({ esVendedor, usuarioId, onAbrirCuentaCorriente }
       {borradorVisible && (
         <div style={styles.borradorAviso}>
           <span>
-            {esVendedor
-              ? "Venta en curso guardada. Podés volver y continuarla."
-              : "Venta en curso guardada. Podes salir a realizar una cobranza o actualizar stock y volver sin perder los datos."}
+            Venta en curso guardada. Podés volver y continuarla sin perder los datos.
           </span>
           <button
             style={styles.btnSecundario}
@@ -684,19 +738,33 @@ export default function Ventas({ esVendedor, usuarioId, onAbrirCuentaCorriente }
       )}
 
       <div style={styles.bloque}>
-  <label style={styles.label}>Cliente (opcional)</label>
+  <label style={styles.label} htmlFor="venta-cliente">
+    {esVendedor ? "Cliente asignado (opcional)" : "Cliente (opcional)"}
+  </label>
 
   <input
+    id="venta-cliente"
     style={styles.input}
-    placeholder="Buscar cliente..."
+    placeholder={esVendedor ? "Buscar entre mis clientes..." : "Buscar cliente..."}
     value={clienteBusqueda}
-    disabled={confirmandoVenta}
+    disabled={confirmandoVenta || verificandoCliente}
     onChange={(e) => {
       setClienteBusqueda(e.target.value);
+      setClientesEncontrados([]);
       setClienteSeleccionado(null);
       setClienteDeudaConsultadaId(null);
     }}
   />
+
+  {verificandoCliente && <p role="status" style={styles.searchStatus}>Verificando cliente del borrador…</p>}
+  {errorAsignacion && (
+    <div style={styles.borradorAviso} role="alert">
+      <span>{errorAsignacion} Seleccioná otro cliente o continuá como consumidor final.</span>
+      <button type="button" style={styles.btnSecundario} onClick={() => setErrorAsignacion("")}>
+        Continuar sin cliente
+      </button>
+    </div>
+  )}
 
   {clienteSeleccionado ? (
     <div style={styles.clienteSeleccionadoBox}>
@@ -729,6 +797,7 @@ export default function Ventas({ esVendedor, usuarioId, onAbrirCuentaCorriente }
             style={styles.clienteItem}
             onClick={() => {
               setClienteSeleccionado(cliente);
+              setErrorAsignacion("");
               setClienteDeudaConsultadaId(null);
               setClienteBusqueda(cliente.nombre);
               setClientesEncontrados([]);
@@ -744,16 +813,17 @@ export default function Ventas({ esVendedor, usuarioId, onAbrirCuentaCorriente }
     )
   )}
 
-  {!clienteSeleccionado && (
+  {!clienteSeleccionado && !verificandoCliente && !errorAsignacion && (
     <div style={styles.clienteFallback}>
       Si no seleccionás un cliente, la venta se registra como <strong>Consumidor Final</strong>.
     </div>
   )}
 
-  {!esVendedor && clienteSeleccionado && (
+  {onAbrirCuentaCorriente && clienteSeleccionado && (
     <AvisoDeudaCliente
       key={clienteSeleccionado.id}
       cliente={clienteSeleccionado}
+      esVendedor={esVendedor}
       onAbrirCuentaCorriente={onAbrirCuentaCorriente}
       onConsultaFinalizada={setClienteDeudaConsultadaId}
       deshabilitado={confirmandoVenta}
@@ -868,7 +938,7 @@ export default function Ventas({ esVendedor, usuarioId, onAbrirCuentaCorriente }
       <div style={styles.bloque}>
         <h3 style={styles.subTitle}>Carrito</h3>
 
-        <div style={styles.aumentoBox}>
+        {!esVendedor && <div style={styles.aumentoBox}>
           <label htmlFor="venta-aumento" style={styles.label}>Aumento en todos los ítems (%)</label>
           <div style={styles.aumentoControles}>
             <input
@@ -888,7 +958,7 @@ export default function Ventas({ esVendedor, usuarioId, onAbrirCuentaCorriente }
             Aumenta el precio de cada ítem, incluidos los que agregues después. Solo para esta venta.
           </p>
           {errorAumento && <p id="venta-aumento-error" role="alert" style={styles.aumentoError}>{errorAumento}</p>}
-        </div>
+        </div>}
 
         {carrito.length === 0 && (
           <p style={styles.empty}>Todavía no hay productos agregados.</p>
@@ -908,7 +978,7 @@ export default function Ventas({ esVendedor, usuarioId, onAbrirCuentaCorriente }
           const aplicado = calcularPrecioItem(item, variante, aumentoPorcentaje);
           const precioFinal = aplicado.valido ? aplicado.precioUnitario : "—";
           const subtotalItem = aplicado.valido ? aplicado.subtotal : "—";
-          const editandoEsteItem = editandoPrecio?.varianteId === item.varianteId;
+          const editandoEsteItem = !esVendedor && editandoPrecio?.varianteId === item.varianteId;
 
           return (
             <div key={item.varianteId} style={styles.carritoCard}>
@@ -934,7 +1004,7 @@ export default function Ventas({ esVendedor, usuarioId, onAbrirCuentaCorriente }
                 </div>
 
                 <div style={{ ...styles.carritoPrecio, display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
-                  {item.precioEditado != null || aumentoNumerico > 0 ? (
+                  {!esVendedor && (item.precioEditado != null || aumentoNumerico > 0) ? (
                     <>
                       <span style={styles.precioOriginalTachado} title={aumentoNumerico > 0 ? "Precio antes del aumento" : "Precio de lista"}>
                         ${aumentoNumerico > 0 ? aplicado.precioBase : aplicado.precioLista}
@@ -950,13 +1020,13 @@ export default function Ventas({ esVendedor, usuarioId, onAbrirCuentaCorriente }
                   ) : (
                     <span>${precioFinal}</span>
                   )}
-                  {aumentoNumerico > 0 && <span style={styles.aumentoDetalle}>+{aumentoNumerico}%</span>}
-                  <button
+                  {!esVendedor && aumentoNumerico > 0 && <span style={styles.aumentoDetalle}>+{aumentoNumerico}%</span>}
+                  {!esVendedor && <button
                     style={editandoEsteItem ? styles.btnPrecioEditarActivo : styles.btnPrecioEditar}
                     onClick={() => editandoEsteItem ? cerrarEditarPrecio() : abrirEditarPrecio(item.varianteId)}
                     disabled={confirmandoVenta}
                     title="Descuento especial"
-                  >%</button>
+                  >%</button>}
                 </div>
 
                 <div style={styles.selectorCantidad}>
@@ -1045,17 +1115,19 @@ export default function Ventas({ esVendedor, usuarioId, onAbrirCuentaCorriente }
           <strong>${subtotal}</strong>
         </div>
 
-        <div style={styles.resumenRow}>
-          <span>Descuento</span>
-          <input
-            type="number"
-            min="0"
-            style={styles.inputDescuento}
-            value={descuento}
-            disabled={confirmandoVenta}
-            onChange={(e) => setDescuento(Number(e.target.value) || 0)}
-          />
-        </div>
+        {!esVendedor && (
+          <div style={styles.resumenRow}>
+            <span>Descuento</span>
+            <input
+              type="number"
+              min="0"
+              style={styles.inputDescuento}
+              value={descuento}
+              disabled={confirmandoVenta}
+              onChange={(e) => setDescuento(Number(e.target.value) || 0)}
+            />
+          </div>
+        )}
 
         <div style={styles.pagoGrid}>
           <div>
@@ -1095,8 +1167,8 @@ export default function Ventas({ esVendedor, usuarioId, onAbrirCuentaCorriente }
 
         {formaPago === "CUENTA_CORRIENTE" && (
           <p style={{ color: "var(--text-muted)", fontSize: 13 }}>
-            Seleccioná un cliente. La venta quedará pendiente en su cuenta corriente
-            y podrás registrar el cobro cuando pague.
+            Seleccioná un cliente. La venta quedará pendiente en su cuenta corriente.
+            {onAbrirCuentaCorriente && " Podrás registrar el cobro cuando pague."}
           </p>
         )}
 
@@ -1104,6 +1176,7 @@ export default function Ventas({ esVendedor, usuarioId, onAbrirCuentaCorriente }
           style={styles.textarea}
           placeholder="Observaciones de pago (opcional)"
           value={observacionesPago}
+          disabled={verificandoCliente || confirmandoVenta}
           onChange={(e) => setObservacionesPago(e.target.value)}
         />
 
@@ -1120,7 +1193,7 @@ export default function Ventas({ esVendedor, usuarioId, onAbrirCuentaCorriente }
         <button
           style={styles.btnConfirmar}
           onClick={confirmarVenta}
-          disabled={confirmandoVenta || cargandoVariantesCarrito || consultandoDeuda || Boolean(errorAumento)}
+          disabled={ventaOcupada}
         >
           <LoadingContent
             loading={confirmandoVenta || consultandoDeuda}

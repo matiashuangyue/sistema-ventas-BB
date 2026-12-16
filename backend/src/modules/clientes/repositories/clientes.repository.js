@@ -4,8 +4,13 @@ function createCliente(data) {
   return prisma.cliente.create({ data });
 }
 
-function findClientes() {
+function findCliente(where) {
+  return prisma.cliente.findFirst({ where });
+}
+
+function findClientes(where) {
   return prisma.cliente.findMany({
+    where,
     orderBy: {
       nombre: "asc",
     },
@@ -26,9 +31,10 @@ function findClientesPage({ where, skip, take }) {
   ]);
 }
 
-function searchClientes(q) {
+function searchClientes(q, asignados) {
   return prisma.cliente.findMany({
     where: {
+      ...asignados,
       OR: [
         { nombre: { contains: q, mode: "insensitive" } },
         { email: { contains: q, mode: "insensitive" } },
@@ -53,6 +59,7 @@ function updateCliente(id, data) {
 
 module.exports = {
   createCliente,
+  findCliente,
   findClientes,
   findClientesPage,
   searchClientes,

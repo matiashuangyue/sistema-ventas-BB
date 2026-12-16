@@ -27,8 +27,9 @@ otro movimiento de signo contrario y su motivo, conservando el historial.
 Un cobro general puede crear varias asignaciones de cobro. El listado diario
 muestra esas asignaciones y su suma coincide con el dinero recibido.
 
-Los cobros y ajustes requieren una sesión vigente de administrador. El sistema
-identifica al autor del ajuste a partir de su sesión.
+Los vendedores con el permiso **Cobranzas** pueden consultar y cobrar sus ventas
+a clientes asignados. Solo administración puede registrar ajustes y consultar
+la cuenta completa. El sistema identifica al autor del ajuste por su sesión.
 
 ## Activación en el servidor
 

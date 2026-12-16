@@ -16,14 +16,14 @@ import {
 
 const sections = [
   { key: "ventas", label: "Ventas", labelVendedor: "Nueva venta", Componente: Ventas },
-  { key: "compras", label: "Historial de Ventas", labelVendedor: "Mis ventas", Componente: HistorialVentas },
-  { key: "cobranzas", label: "Cobranzas", Componente: Cobranzas },
-  { key: "productos", label: "Productos", Componente: Productos },
-  { key: "clientes", label: "Clientes", Componente: Clientes },
-  { key: "reportes", label: "Reportes", Componente: Reportes },
-  { key: "vendedores", label: "Vendedores", Componente: Vendedores },
+  { key: "mis-ventas", label: "Mis ventas", Componente: HistorialVentas, rol: "vendedor" },
+  { key: "historial", label: "Historial de Ventas", Componente: HistorialVentas, rol: "admin" },
+  { key: "cobranzas", label: "Cobranzas", Componente: Cobranzas, permiso: "cobranzas" },
+  { key: "productos", label: "Productos", Componente: Productos, permiso: "productos" },
+  { key: "clientes", label: "Clientes", labelVendedor: "Mis clientes", Componente: Clientes, permiso: "clientes" },
+  { key: "reportes", label: "Reportes", Componente: Reportes, rol: "admin" },
+  { key: "vendedores", label: "Vendedores y permisos", Componente: Vendedores, rol: "admin" },
 ];
-const seccionesVendedor = sections.filter((section) => section.labelVendedor);
 
 function App() {
   const [usuario, setUsuario] = useState(null);
@@ -32,9 +32,13 @@ function App() {
   const [clienteCuentaId, setClienteCuentaId] = useState(null);
   const esAdmin = usuario?.rol === "admin";
   const esVendedor = usuario?.rol === "vendedor";
-  const disponibles = esAdmin ? sections : esVendedor ? seccionesVendedor : [];
-  const seccionInicial = esVendedor ? "compras" : "ventas";
-  const actual = disponibles.find((section) => section.key === (activeSection ?? seccionInicial));
+  const permite = (permiso) => esAdmin || usuario?.permisos?.[permiso] === true;
+  const disponibles = esAdmin || esVendedor
+    ? sections.filter(({ rol, permiso }) => (!rol || rol === usuario.rol) && (!permiso || permite(permiso)))
+    : [];
+  const seccionInicial = esVendedor ? "mis-ventas" : "ventas";
+  const actual = disponibles.find((section) => section.key === activeSection)
+    ?? disponibles.find((section) => section.key === seccionInicial);
   const ActiveSection = actual?.Componente;
 
   const limpiarSesion = useCallback(() => {
@@ -49,20 +53,27 @@ function App() {
     limpiarSesion();
   }, [limpiarSesion]);
 
+  const usuarioId = usuario?.id;
   useEffect(() => {
-    const controller = new AbortController();
+    let controller;
     const token = getToken();
 
-    async function restaurarSesion() {
+    async function actualizarSesion() {
+      controller?.abort();
+      controller = new AbortController();
+      const { signal } = controller;
       try {
-        const res = await apiFetch(`${API_URL}/auth/me`, { signal: controller.signal });
+        if (!token || getToken() !== token) return;
+        const res = await apiFetch(`${API_URL}/auth/me`, { signal });
         if (!res.ok) return;
         const { user } = await res.json();
-        if (!controller.signal.aborted && getToken() === token) setUsuario(user);
+        if (!signal.aborted && getToken() === token && (!usuarioId || user.id === usuarioId)) {
+          setUsuario(user);
+        }
       } catch (error) {
-        if (!controller.signal.aborted) console.error(error);
+        if (!signal.aborted) console.error(error);
       } finally {
-        if (!controller.signal.aborted) setCargandoSesion(false);
+        if (!signal.aborted && cargandoSesion) setCargandoSesion(false);
       }
     }
 
@@ -72,20 +83,27 @@ function App() {
       const cambioDeToken = evento.key === "token" && evento.newValue === tokenActual;
       const borradoDeSesion = evento.key === null && !tokenActual;
       if (!cambioDeToken && !borradoDeSesion) return;
-      controller.abort();
+      controller?.abort();
       limpiarSesion();
     }
 
     window.addEventListener("sesion-vencida", cerrarSesion);
     window.addEventListener("storage", cambiarSesionEnOtraPestana);
-    if (token) restaurarSesion();
+    if (cargandoSesion) actualizarSesion();
+    if (usuarioId) {
+      // Reflejar los permisos que administración haya cambiado desde otra sesión.
+      window.addEventListener("focus", actualizarSesion);
+      window.addEventListener("acceso-denegado", actualizarSesion);
+    }
 
     return () => {
       window.removeEventListener("sesion-vencida", cerrarSesion);
       window.removeEventListener("storage", cambiarSesionEnOtraPestana);
-      controller.abort();
+      window.removeEventListener("focus", actualizarSesion);
+      window.removeEventListener("acceso-denegado", actualizarSesion);
+      controller?.abort();
     };
-  }, [cerrarSesion, limpiarSesion]);
+  }, [cargandoSesion, usuarioId, cerrarSesion, limpiarSesion]);
 
   function navegar(section) {
     setClienteCuentaId(null);
@@ -93,7 +111,6 @@ function App() {
   }
 
   function abrirCuentaCorriente(clienteId) {
-    if (!esAdmin) return;
     setClienteCuentaId(clienteId);
     setActiveSection("cobranzas");
   }
@@ -117,7 +134,7 @@ function App() {
       activeSection={actual?.key}
       menuItems={disponibles.map(({ key, label, labelVendedor }) => ({
         key,
-        label: esAdmin ? label : labelVendedor,
+        label: esVendedor && labelVendedor ? labelVendedor : label,
       }))}
       onNavigate={navegar}
     >
@@ -125,8 +142,10 @@ function App() {
         <ActiveSection
           key={`${actual.key}:${clienteCuentaId ?? ""}`}
           esVendedor={esVendedor}
+          puedeModificar={permite("modificarVentas")}
+          puedeEliminar={permite("eliminarVentas")}
           usuarioId={usuario.id}
-          onAbrirCuentaCorriente={esAdmin ? abrirCuentaCorriente : undefined}
+          onAbrirCuentaCorriente={permite("cobranzas") ? abrirCuentaCorriente : undefined}
           onNuevaVenta={() => navegar("ventas")}
           clienteInicialId={clienteCuentaId}
           onVolverVenta={clienteCuentaId != null ? () => navegar("ventas") : undefined}

@@ -1,6 +1,9 @@
 const prisma = require("../../../lib/prisma");
 const { Prisma } = require("@prisma/client");
 
+const camposVendedor = { id: true, nombre: true, username: true };
+const autorVenta = { select: { ...camposVendedor, rol: true } };
+
 const ventaIncludeDetalle = {
   cliente: true,
   cobros: {
@@ -13,11 +16,27 @@ const ventaIncludeDetalle = {
       variante: {
         include: {
           producto: true,
+          precios: { select: { precio: true, cantidadMinima: true } },
         },
       },
     },
   },
 };
+
+const detalleConAutor = { ...ventaIncludeDetalle, usuario: autorVenta };
+
+function relacionesHistorial(autorId) {
+  return {
+    cliente: { select: {
+      nombre: true,
+      ...(autorId != null && {
+        vendedores: { where: { usuarioId: autorId }, select: { usuarioId: true } },
+      }),
+    } },
+    detalles: { select: { cantidad: true } },
+    ...(autorId == null && { usuario: autorVenta }),
+  };
+}
 
 function transaction(callback, options) {
   return prisma.$transaction(callback, options);
@@ -29,6 +48,11 @@ function lockVenta(client, id) {
 
 function lockCliente(client, clienteId) {
   return client.$queryRaw`SELECT "id" FROM "Cliente" WHERE "id" = ${clienteId} FOR NO KEY UPDATE`;
+}
+
+function lockAsignacion(client, usuarioId, clienteId) {
+  return client.$queryRaw`SELECT "usuarioId" FROM "ClienteVendedor"
+    WHERE "usuarioId" = ${usuarioId} AND "clienteId" = ${clienteId} FOR SHARE`;
 }
 
 function findVarianteForEdit(client, id) {
@@ -105,23 +129,39 @@ function findVariante(client, id) {
   });
 }
 
-function findVentaById(where) {
+function findVendedores() {
+  return prisma.usuario.findMany({
+    where: { rol: "vendedor" },
+    select: camposVendedor,
+    orderBy: [{ nombre: "asc" }, { username: "asc" }],
+  });
+}
+
+function alcanceVenta(autorId) {
+  if (autorId == null) return {};
+  return {
+    usuarioId: autorId,
+    OR: [{ clienteId: null }, { cliente: { vendedores: { some: { usuarioId: autorId } } } }],
+  };
+}
+
+function findVentaById(id, autorId) {
   return prisma.venta.findUnique({
-    where,
+    where: { id, ...alcanceVenta(autorId) },
+    include: autorId == null ? detalleConAutor : ventaIncludeDetalle,
+  });
+}
+
+function findVentaByIdInTransaction(client, id, autorId) {
+  return client.venta.findUnique({
+    where: { id, ...alcanceVenta(autorId) },
     include: ventaIncludeDetalle,
   });
 }
 
-function findVentaByIdInTransaction(client, id) {
+function findVentaWithDetalles(client, id, autorId) {
   return client.venta.findUnique({
-    where: { id },
-    include: ventaIncludeDetalle,
-  });
-}
-
-function findVentaWithDetalles(client, id) {
-  return client.venta.findUnique({
-    where: { id },
+    where: { id, ...alcanceVenta(autorId) },
     include: {
       cobros: true,
       detalles: true,
@@ -129,9 +169,9 @@ function findVentaWithDetalles(client, id) {
   });
 }
 
-function findVentas(where) {
+function findVentas(autorId) {
   return prisma.venta.findMany({
-    where,
+    where: alcanceVenta(autorId),
     orderBy: {
       id: "desc",
     },
@@ -139,34 +179,33 @@ function findVentas(where) {
   });
 }
 
-function findVentasHistorial(where) {
+function findVentasHistorial(where, autorId) {
   return prisma.venta.findMany({
     where,
     orderBy: [{ fecha: "desc" }, { id: "desc" }],
-    include: ventaIncludeDetalle,
+    include: relacionesHistorial(autorId),
   });
 }
 
-function findVentasHistorialPage({ where, page, limit }) {
+function findVentasHistorialPage({ where, page, limit, autorId }) {
   return prisma.$transaction(async (tx) => {
-    const total = await tx.venta.count({ where });
+    const { _count, _sum } = await tx.venta.aggregate({
+      where,
+      _count: { id: true },
+      _sum: { total: true },
+    });
+    const total = _count.id;
     const totalPages = Math.max(1, Math.ceil(total / limit));
     const paginaActual = Math.min(page, totalPages);
     const ventas = await tx.venta.findMany({
       where,
       orderBy: [{ fecha: "desc" }, { id: "desc" }],
-      include: ventaIncludeDetalle,
+      include: relacionesHistorial(autorId),
       skip: (paginaActual - 1) * limit,
       take: limit,
     });
 
-    let totalVendido;
-    if (where.usuarioId != null) {
-      const { _sum } = await tx.venta.aggregate({ where, _sum: { total: true } });
-      totalVendido = _sum.total ?? 0;
-    }
-
-    return { ventas, page: paginaActual, total, totalPages, totalVendido };
+    return { ventas, page: paginaActual, total, totalPages, totalVendido: _sum?.total ?? 0 };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
 }
 
@@ -200,7 +239,7 @@ function updateVenta(client, id, data) {
   return client.venta.update({
     where: { id },
     data,
-    include: ventaIncludeDetalle,
+    include: detalleConAutor,
   });
 }
 
@@ -216,6 +255,7 @@ module.exports = {
   findPreciosDisponibles,
   findVariante,
   findVarianteForEdit,
+  findVendedores,
   findVentaById,
   findVentaByIdInTransaction,
   findVentaWithDetalles,
@@ -224,6 +264,7 @@ module.exports = {
   findVentasHistorialPage,
   transaction,
   lockCliente,
+  lockAsignacion,
   lockVenta,
   updateStockVariantesByDeltas,
   updateStockVariante,

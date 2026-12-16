@@ -6,7 +6,7 @@ const VARIANTES_PAGE_SIZE = 25;
 const VARIANTES_PDF_PAGE_SIZE = 100;
 const CATALOGO_CON_PRECIOS = "con-precios";
 
-export default function Productos() {
+export default function Productos({ esVendedor }) {
   const filtrosInicializadosRef = useRef(false);
   const dialogoExportarRef = useRef(null);
 
@@ -902,17 +902,15 @@ export default function Productos() {
             Exportar PDF
           </button>
 
-          <button
-            style={styles.btnSecundario}
-            onClick={abrirModalPrecioProducto}
-            disabled={hayAccionEnCurso}
-          >
-            {contenidoCarga(
-              "abrirPrecioProducto",
-              "Cargando...",
-              "Precio por producto",
-            )}
-          </button>
+          {!esVendedor && (
+            <button
+              style={styles.btnSecundario}
+              onClick={abrirModalPrecioProducto}
+              disabled={hayAccionEnCurso}
+            >
+              {contenidoCarga("abrirPrecioProducto", "Cargando...", "Precio por producto")}
+            </button>
+          )}
 
           <button
             style={styles.btnSecundario}
@@ -1051,13 +1049,15 @@ export default function Productos() {
                     {contenidoCarga(`abrirEditar:${variante.id}`, "Cargando...", "Editar")}
                   </button>
 
-                  <button
-                    style={styles.btnSecundario}
-                    onClick={() => abrirModalPrecios(variante)}
-                    disabled={hayAccionEnCurso}
-                  >
-                    {contenidoCarga(`abrirPrecios:${variante.id}`, "Cargando...", "Precios")}
-                  </button>
+                  {!esVendedor && (
+                    <button
+                      style={styles.btnSecundario}
+                      onClick={() => abrirModalPrecios(variante)}
+                      disabled={hayAccionEnCurso}
+                    >
+                      {contenidoCarga(`abrirPrecios:${variante.id}`, "Cargando...", "Precios")}
+                    </button>
+                  )}
                 </div>
 
                 <button

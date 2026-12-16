@@ -10,8 +10,11 @@ export async function apiFetch(url, options = {}) {
 
   const response = await fetch(url, { ...options, headers, cache: "no-store" });
 
-  if (response.status === 401 && token && localStorage.getItem("token") === token) {
-    window.dispatchEvent(new Event("sesion-vencida"));
+  if (token && localStorage.getItem("token") === token) {
+    if (response.status === 401) window.dispatchEvent(new Event("sesion-vencida"));
+    if (response.status === 403 && url !== `${API_URL}/auth/me`) {
+      window.dispatchEvent(new Event("acceso-denegado"));
+    }
   }
 
   return response;
