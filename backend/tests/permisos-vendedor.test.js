@@ -23,7 +23,9 @@ const accesoBasico = {
 };
 const accesoCompleto = Object.fromEntries(Object.keys(accesoBasico).map((clave) => [clave, true]));
 let usuarios;
+let siguienteUsuarioId;
 let asignaciones;
+let ajustesCuenta;
 let ventas;
 let server;
 
@@ -52,6 +54,9 @@ function estaAsignado(usuarioId, clienteId) {
 
 function guardarUsuario(usuario, data, select) {
   const { clientesAsignados, ...campos } = data;
+  if (campos.versionSesion?.increment != null) {
+    campos.versionSesion = usuario.versionSesion + campos.versionSesion.increment;
+  }
   if (clientesAsignados) {
     const ids = new Set(asignaciones.get(usuario.id));
     if (clientesAsignados.deleteMany) {
@@ -77,7 +82,21 @@ function seleccionarUsuario(usuario, select) {
     datos.clientesAsignados = clientes.filter(({ id }) => estaAsignado(usuario.id, id))
       .map((cliente) => ({ cliente }));
   }
+  if (select._count) {
+    datos._count = {};
+    if (select._count.select.ventas) {
+      datos._count.ventas = ventas.filter((venta) => venta.usuarioId === usuario.id).length;
+    }
+    if (select._count.select.ajustesCuenta) {
+      datos._count.ajustesCuenta = ajustesCuenta.filter((ajuste) => ajuste.usuarioId === usuario.id).length;
+    }
+  }
   return datos;
+}
+
+function buscarUsuario(where) {
+  return usuarios.find((usuario) => Object.entries(where).every(([campo, valor]) =>
+    valor === undefined || usuario[campo] === valor));
 }
 
 function coincideCliente(cliente, where = {}) {
@@ -135,7 +154,14 @@ const prismaDoble = {
     if (sql.join(" ").includes('"ClienteVendedor"')) {
       return estaAsignado(usuarioId, clienteId) ? [{ usuarioId, clienteId }] : [];
     }
+    if (sql.join(" ").includes('"Usuario"')) {
+      return buscarUsuario({ id: usuarioId, rol: "vendedor" }) ? [{ id: usuarioId }] : [];
+    }
     return [];
+  },
+  async $executeRaw(sql) {
+    assert.match(sql.join(" "), /UPDATE "Variante"/);
+    return 1;
   },
   usuario: {
     async findMany({ where = {}, select }) {
@@ -146,22 +172,35 @@ const prismaDoble = {
       ).map((usuario) => seleccionarUsuario(usuario, select));
     },
     async findUnique({ where, select }) {
-      return seleccionarUsuario(usuarios.find(({ id }) => id === where.id), select);
+      return seleccionarUsuario(buscarUsuario(where), select);
     },
     async findFirst({ where }) {
       const [campo, filtro] = Object.entries(where)[0];
       return usuarios.find((usuario) => usuario[campo] === filtro.equals) ?? null;
     },
     async create({ data, select }) {
-      const usuario = { id: usuarios.length + 1, activo: true };
+      const usuario = { id: siguienteUsuarioId++, activo: true, versionSesion: 0, tuvoVentas: false };
       const resultado = guardarUsuario(usuario, data, select);
       usuarios.push(usuario);
       return resultado;
     },
     async update({ where, data, select }) {
-      const usuario = usuarios.find(({ id, rol }) => id === where.id && rol === where.rol);
+      const usuario = buscarUsuario(where);
       if (!usuario) throw Object.assign(new Error("Usuario no encontrado"), { code: "P2025" });
       return guardarUsuario(usuario, data, select);
+    },
+    async updateMany({ where, data }) {
+      const usuario = buscarUsuario(where);
+      if (!usuario) return { count: 0 };
+      guardarUsuario(usuario, data);
+      return { count: 1 };
+    },
+    async delete({ where, select }) {
+      const usuario = buscarUsuario(where);
+      if (!usuario) throw Object.assign(new Error("Usuario no encontrado"), { code: "P2025" });
+      usuarios.splice(usuarios.indexOf(usuario), 1);
+      asignaciones.delete(usuario.id);
+      return seleccionarUsuario(usuario, select);
     },
   },
   cliente: {
@@ -318,15 +357,19 @@ after(async () => {
 });
 
 beforeEach(() => {
+  ajustesCuenta = [];
   asignaciones = new Map([
     [vendedor.id, new Set([cliente.id])],
     [otroVendedor.id, new Set([otroCliente.id])],
   ]);
   usuarios = [administrador, vendedor, otroVendedor].map((usuario) => ({
     ...usuario,
+    versionSesion: 0,
+    tuvoVentas: usuario.rol === "vendedor",
     password: "hash-privado",
     email: `usuario-${usuario.id}@example.test`,
   }));
+  siguienteUsuarioId = usuarios.length + 1;
   ventas = [
     crearVentaInicial(1, null, 800),
     crearVentaInicial(2, vendedor.id, 125),
@@ -471,7 +514,9 @@ test("solo administración lista permisos y puede modificarlos, sin cambiar role
   const listado = await request("/auth/vendedores", { token });
   assert.equal(listado.status, 200);
   assert.deepEqual(listado.data.map(({ id }) => id), [2, 3]);
-  assert.deepEqual(listado.data[0], { ...vendedor, permisos: accesoBasico, clientesAsignados: [cliente] });
+  assert.deepEqual(listado.data[0], {
+    ...vendedor, permisos: accesoBasico, clientesAsignados: [cliente], puedeEliminar: false,
+  });
   const ruta = "/auth/vendedores/2/permisos";
   for (const permisos of [null, {}, { ...accesoBasico, productos: "true" },
     { ...accesoBasico, reportes: true }, { ...accesoBasico, todasLasVentas: true }]) {
@@ -487,7 +532,9 @@ test("solo administración lista permisos y puede modificarlos, sin cambiar role
   const resultado = await request(ruta, {
     token, method: "PATCH", body: { permisos: accesoCompleto, rol: "admin", activo: false },
   });
-  assert.deepEqual(resultado.data, { ...vendedor, permisos: accesoCompleto, clientesAsignados: [cliente] });
+  assert.deepEqual(resultado.data, {
+    ...vendedor, permisos: accesoCompleto, clientesAsignados: [cliente], puedeEliminar: false,
+  });
   const otro = await request("/auth/me", { token: firmar(otroVendedor) });
   assert.deepEqual(otro.data.user.permisos, accesoBasico);
 });
@@ -980,6 +1027,186 @@ test("si no se eligieron clientes al crear un vendedor, su lista empieza vacía"
   assert.deepEqual((await request("/clientes", { token })).data, []);
   assert.deepEqual((await request("/clientes/buscar?q=Comercio", { token })).data, []);
   assert.equal((await request("/clientes/4", { token })).status, 404);
+});
+
+const cuentaPrueba = {
+  nombre: "Cuenta de prueba",
+  username: "prueba.cuenta",
+  email: "prueba.cuenta@example.test",
+  password: "clave-inicial-prueba",
+  permisos: accesoCompleto,
+  clienteIds: [4, 5],
+};
+
+async function crearCuentaPrueba() {
+  const alta = await request("/auth/vendedores", {
+    token: firmar(administrador), method: "POST", body: cuentaPrueba,
+  });
+  assert.equal(alta.status, 201);
+  assert.equal(alta.data.puedeEliminar, true);
+  for (const campo of ["password", "versionSesion", "tuvoVentas", "_count"]) {
+    assert.equal(alta.data[campo], undefined);
+  }
+  return alta.data;
+}
+
+function loginPrueba(password = cuentaPrueba.password) {
+  return request("/auth/login", { method: "POST", body: { username: cuentaPrueba.username, password } });
+}
+
+function gestionarCuenta(id, accion, body) {
+  return request(`/auth/vendedores/${id}${accion}`, {
+    token: firmar(administrador), method: accion ? "PATCH" : "DELETE", body,
+  });
+}
+
+test("solo un administrador puede gestionar otra cuenta de vendedor y nunca una cuenta de administrador", async () => {
+  await configurarPermisos(accesoCompleto);
+  const anterior = structuredClone(usuarios);
+  for (const [accion, body] of [
+    ["/estado", { activo: false }],
+    ["/password", { password: "otra-clave-prueba" }],
+    ["", undefined],
+  ]) {
+    const ruta = `/auth/vendedores/2${accion}`;
+    const opciones = { method: accion ? "PATCH" : "DELETE", body };
+    assert.equal((await request(ruta, opciones)).status, 401);
+    for (const cuenta of [vendedor, otroVendedor, { ...vendedor, rol: "admin" }]) {
+      assert.equal((await request(ruta, { ...opciones, token: firmar(cuenta) })).status, 403);
+    }
+    for (const [id, esperado] of [[1, 404], [999, 404], [0, 400], ["abc", 400], [2147483648, 400]]) {
+      const respuesta = await gestionarCuenta(id, accion, body);
+      assert.equal(respuesta.status, esperado, `${opciones.method} ${id}${accion}`);
+    }
+  }
+  assert.deepEqual(usuarios, anterior);
+});
+
+test("desactivar y reactivar preserva permisos, clientes y ventas e invalida las sesiones anteriores", async () => {
+  const cuenta = await crearCuentaPrueba();
+  const tokenAnterior = firmar(cuenta);
+  const sesion = await loginPrueba();
+  assert.equal(sesion.status, 200);
+  const venta = await request("/ventas", {
+    token: sesion.data.token, method: "POST",
+    body: { clienteId: 4, formaPago: "CUENTA_CORRIENTE", items: [{ varianteId: 10, cantidad: 1 }] },
+  });
+  assert.equal(venta.status, 200);
+  const tokens = [sesion.data.token, tokenAnterior];
+  for (const token of tokens) assert.equal((await request("/auth/me", { token })).status, 200);
+  const datosPublicos = {
+    id: cuenta.id, nombre: cuenta.nombre, username: cuenta.username, rol: "vendedor",
+    permisos: accesoCompleto, clientesAsignados: clientes, puedeEliminar: false,
+  };
+  const desactivada = await gestionarCuenta(cuenta.id, "/estado", {
+    activo: false, rol: "admin", permisos: accesoBasico, clienteIds: [], versionSesion: 0,
+  });
+  assert.equal(desactivada.status, 200);
+  assert.deepEqual(desactivada.data, { ...datosPublicos, activo: false });
+  for (const token of tokens) assert.equal((await request("/ventas", { token })).status, 401);
+  assert.equal((await loginPrueba()).status, 403);
+  const reactivada = await gestionarCuenta(cuenta.id, "/estado", { activo: true });
+  assert.equal(reactivada.status, 200);
+  assert.deepEqual(reactivada.data, { ...datosPublicos, activo: true });
+  for (const token of tokens) assert.equal((await request("/auth/me", { token })).status, 401);
+  const nuevaSesion = await loginPrueba();
+  assert.equal(nuevaSesion.status, 200);
+  const opciones = { token: nuevaSesion.data.token };
+  assert.deepEqual((await request("/clientes", opciones)).data, clientes);
+  assert.deepEqual((await request("/ventas", opciones)).data.map(({ id }) => id), [venta.data.id]);
+});
+
+test("cambiar la contraseña invalida la anterior y las sesiones abiertas sin alterar los demás datos", async () => {
+  const cuenta = await crearCuentaPrueba();
+  const anterior = await loginPrueba();
+  const nuevaClave = "ñ".repeat(36);
+  const cambio = await gestionarCuenta(cuenta.id, "/password", {
+    password: nuevaClave, activo: false, rol: "admin", clienteIds: [], permisos: accesoBasico,
+  });
+  assert.equal(cambio.status, 200);
+  assert.deepEqual(cambio.data, {
+    id: cuenta.id, nombre: cuenta.nombre, username: cuenta.username, rol: "vendedor",
+    activo: true, permisos: accesoCompleto, clientesAsignados: clientes, puedeEliminar: true,
+  });
+  assert.notEqual(buscarUsuario({ id: cuenta.id }).password, nuevaClave);
+  assert.equal((await loginPrueba()).status, 401);
+  for (const token of [anterior.data.token, firmar(cuenta)]) {
+    assert.equal((await request("/auth/me", { token })).status, 401);
+  }
+  const actual = await loginPrueba(nuevaClave);
+  assert.equal(actual.status, 200);
+  const sesion = await request("/auth/me", { token: actual.data.token });
+  assert.equal(sesion.status, 200);
+  assert.deepEqual(sesion.data.user, {
+    id: cuenta.id, nombre: cuenta.nombre, username: cuenta.username, rol: "vendedor", permisos: accesoCompleto,
+  });
+  assert.deepEqual(sesion.data.user, actual.data.usuario);
+  assert.equal((await request("/ventas", { token: firmar(vendedor) })).status, 200);
+});
+
+test("las altas y los cambios validan las claves y el estado antes de modificar la cuenta", async () => {
+  const antes = structuredClone(usuarios);
+  for (const password of [undefined, 12345678, "1234567", "        ", "a".repeat(73), "ñ".repeat(37)]) {
+    const alta = await request("/auth/vendedores", {
+      token: firmar(administrador), method: "POST", body: { ...cuentaPrueba, password },
+    });
+    assert.equal(alta.status, 400);
+    const cambio = await gestionarCuenta(2, "/password", { password });
+    assert.equal(cambio.status, 400);
+  }
+  for (const activo of [undefined, null, 1, 0, "false", "true", []]) {
+    assert.equal((await gestionarCuenta(2, "/estado", { activo })).status, 400);
+  }
+  assert.deepEqual(usuarios, antes);
+});
+
+test("eliminar una cuenta de prueba revoca su sesión y mantiene los clientes y las demás asignaciones", async () => {
+  const cuenta = await crearCuentaPrueba();
+  const sesion = await loginPrueba();
+  const resultado = await gestionarCuenta(cuenta.id, "");
+  assert.equal(resultado.status, 200);
+  assert.deepEqual(resultado.data, { ok: true });
+  assert.equal((await request("/auth/me", { token: sesion.data.token })).status, 401);
+  assert.equal((await loginPrueba()).status, 401);
+  assert.equal((await gestionarCuenta(cuenta.id, "")).status, 404);
+  assert.equal(asignaciones.has(cuenta.id), false);
+  const admin = { token: firmar(administrador) };
+  assert.deepEqual((await request("/clientes", admin)).data, clientes);
+  const listado = await request("/auth/vendedores", admin);
+  assert.deepEqual(listado.data.map(({ id, clientesAsignados }) => [id, clientesAsignados]), [
+    [2, [cliente]], [3, [otroCliente]],
+  ]);
+});
+
+test("las ventas y los ajustes impiden eliminar incluso una cuenta desactivada", async () => {
+  // La relación por sí sola también debe proteger ventas registradas antes de la migración.
+  usuarios[1].tuvoVentas = false;
+  const cuenta = await crearCuentaPrueba();
+  ajustesCuenta.push({ id: 1, usuarioId: cuenta.id, clienteId: 4, monto: 125 });
+  const anteriores = structuredClone(ventas);
+  for (const id of [vendedor.id, cuenta.id]) {
+    const inactiva = await gestionarCuenta(id, "/estado", { activo: false });
+    assert.equal(inactiva.data.puedeEliminar, false);
+    assert.equal((await gestionarCuenta(id, "")).status, 409);
+  }
+  assert.deepEqual(ventas, anteriores);
+  assert.equal(ajustesCuenta[0].usuarioId, cuenta.id);
+  const lista = await request("/auth/vendedores", { token: firmar(administrador) });
+  assert.deepEqual(lista.data.filter((u) => !u.activo).map((u) => u.id), [vendedor.id, cuenta.id]);
+});
+
+test("una cuenta que registró una venta sigue protegida después de borrar su última venta", async () => {
+  const cuenta = await crearCuentaPrueba();
+  const token = firmar(cuenta);
+  const venta = await request("/ventas", {
+    token, method: "POST", body: { formaPago: "EFECTIVO", items: [{ varianteId: 10, cantidad: 2 }] },
+  });
+  assert.equal(venta.status, 200);
+  assert.equal((await request(`/ventas/${venta.data.id}`, { token, method: "DELETE" })).status, 200);
+  assert.deepEqual((await request("/ventas", { token })).data, []);
+  const lista = await request("/auth/vendedores", { token: firmar(administrador) });
+  assert.equal(lista.data.find((u) => u.id === cuenta.id).puedeEliminar, false);
+  assert.equal((await gestionarCuenta(cuenta.id, "")).status, 409);
 });
 
 test("el registro por invitación exige la clave configurada y fija el rol de administrador", async () => {

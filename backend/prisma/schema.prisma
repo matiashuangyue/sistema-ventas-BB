@@ -17,6 +17,8 @@ model Usuario {
   rol       String
   permisos  Json?
   activo    Boolean  @default(true)
+  versionSesion Int @default(0)
+  tuvoVentas Boolean @default(false)
   createdAt DateTime @default(now())
 
   ajustesCuenta AjusteCuentaCorriente[]

@@ -1,0 +1,11 @@
+BEGIN;
+
+ALTER TABLE "Usuario"
+  ADD COLUMN "versionSesion" INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN "tuvoVentas" BOOLEAN NOT NULL DEFAULT FALSE;
+
+UPDATE "Usuario" AS u
+SET "tuvoVentas" = TRUE
+WHERE EXISTS (SELECT 1 FROM "Venta" AS v WHERE v."usuarioId" = u."id");
+
+COMMIT;

@@ -29,6 +29,24 @@ habilita además los cinco permisos siguientes sin cambiar las asignaciones.
 El servidor comprueba los permisos en cada solicitud. El menú se actualiza
 al volver a la ventana de la aplicación o al recargar la página.
 
+## Gestión de cuentas
+
+Solo administración puede abrir **Vendedores y permisos → Gestionar cuenta**.
+Antes de confirmar una acción, revisá el nombre y el usuario del vendedor.
+
+- **Cambiar contraseña** pide la clave nueva dos veces. Debe tener al menos
+  8 caracteres y ocupar hasta 72 bytes en UTF-8. Si la cuenta estaba inactiva,
+  seguirá inactiva después del cambio.
+- **Desactivar cuenta** bloquea el acceso y conserva ventas, asignaciones y
+  permisos. **Reactivar cuenta** permite iniciar sesión de nuevo.
+- **Eliminar cuenta** borra permanentemente el usuario y sus asignaciones.
+  Los clientes se conservan. Solo está disponible para cuentas sin historial
+  de ventas ni ajustes de cuenta corriente.
+
+Después de cambiar la clave o desactivar la cuenta, el servidor rechaza las
+sesiones anteriores en su próxima solicitud. Reactivar la cuenta no vuelve a
+habilitar las sesiones anteriores.
+
 ## Activación en el servidor
 
 Configurá `JWT_SECRET` con una clave aleatoria de al menos 32 caracteres.
@@ -42,6 +60,10 @@ La migración `20261214130000_add_permisos_vendedor` agrega el campo
 `Usuario.permisos`. Los valores ausentes se interpretan como acceso básico.
 La migración `20261216120000_clientes_asignados` crea las asignaciones
 vacías. Administración debe seleccionar los clientes de cada vendedor.
+La migración `20261216180000_gestion_cuentas_vendedores` registra las cuentas
+con ventas existentes. A partir de esta versión se conserva ese antecedente
+aunque se borre la última venta. Las ventas borradas antes de la migración
+no se pueden reconstruir si ya no quedan registros.
 
 ```sh
 npx prisma migrate deploy

@@ -76,6 +76,13 @@ function deleteVentaDetallesExcept(client, ventaId, ids) {
   });
 }
 
+function marcarPrimeraVenta(client, usuarioId) {
+  return client.usuario.updateMany({
+    where: { id: usuarioId, tuvoVentas: false },
+    data: { tuvoVentas: true },
+  });
+}
+
 function createVenta(client, data) {
   return client.venta.create({ data });
 }
@@ -265,6 +272,7 @@ module.exports = {
   transaction,
   lockCliente,
   lockAsignacion,
+  marcarPrimeraVenta,
   lockVenta,
   updateStockVariantesByDeltas,
   updateStockVariante,

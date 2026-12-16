@@ -60,6 +60,27 @@
   background: var(--primary-hover);
 }
 
+.pagina .peligro {
+  color: var(--danger);
+  border-color: var(--border-danger);
+}
+
+.pagina .peligro:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: var(--surface-danger);
+}
+
+.pagina .eliminar {
+  background: #b91c1c;
+  border-color: #b91c1c;
+  color: var(--text-inverse);
+}
+
+.pagina .eliminar:hover:not(:disabled) {
+  background: #991b1b;
+  border-color: #991b1b;
+}
+
 .estado,
 .lista,
 .dialogo {
@@ -90,8 +111,16 @@
   border-top: 1px solid var(--border);
 }
 
-.fila button {
-  flex-shrink: 0;
+.accionesFila {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: 0 0 min(50%, 340px);
+}
+
+.accionesFila button {
+  flex: 1 0 auto;
 }
 
 .usuario {
@@ -125,6 +154,21 @@
 
 .dialogo::backdrop {
   background: rgba(15, 23, 42, 0.48);
+}
+
+.compacto {
+  width: min(460px, 95vw);
+}
+
+.opcionesCuenta {
+  display: grid;
+  gap: 10px;
+}
+
+.aviso {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
 }
 
 .formulario {
@@ -300,6 +344,10 @@
   .fila {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .accionesFila {
+    flex-basis: auto;
   }
 
   .usuario {

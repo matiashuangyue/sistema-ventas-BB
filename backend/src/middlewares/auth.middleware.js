@@ -11,8 +11,9 @@ async function authMiddleware(req, res, next) {
   if (!token) return res.status(401).json({ error: "Token no proporcionado" });
 
   let id;
+  let versionSesion;
   try {
-    ({ id } = jwt.verify(token, env.jwtSecret, { algorithms: ["HS256"] }));
+    ({ id, versionSesion } = jwt.verify(token, env.jwtSecret, { algorithms: ["HS256"] }));
   } catch {
     return res.status(401).json({ error: "No autorizado" });
   }
@@ -21,7 +22,7 @@ async function authMiddleware(req, res, next) {
     return res.status(401).json({ error: "No autorizado" });
   }
 
-  const usuario = await authService.obtenerUsuarioDeSesion(id);
+  const usuario = await authService.obtenerUsuarioDeSesion(id, versionSesion);
   if (!usuario) return res.status(401).json({ error: "No autorizado" });
 
   req.user = usuario;

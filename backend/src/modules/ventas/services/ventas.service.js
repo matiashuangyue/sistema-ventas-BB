@@ -367,6 +367,9 @@ async function crearVenta(dto, usuarioId = null, rol) {
 
   const ventaFinal = await ventasRepository.transaction(
     async (tx) => {
+      // Tomar primero la cuenta, igual que al eliminarla. La marca se revierte
+      // si la venta falla y se conserva aunque luego se borre la venta.
+      if (usuarioId != null) await ventasRepository.marcarPrimeraVenta(tx, usuarioId);
       // Los cobros generales bloquean primero al cliente y luego sus ventas.
       // El alta debe esperar ese bloqueo para no aparecer a mitad de un cobro.
       if (dto.clienteId) {

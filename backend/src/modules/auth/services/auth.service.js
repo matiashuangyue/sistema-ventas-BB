@@ -48,15 +48,22 @@ function usuarioDeSesion(usuario) {
   };
 }
 
-async function obtenerUsuarioDeSesion(id) {
+async function obtenerUsuarioDeSesion(id, versionSesion = 0) {
   const usuario = await authRepository.findSessionUser(id);
-  return usuario?.activo ? usuarioDeSesion(usuario) : null;
+  // Las sesiones emitidas antes de esta migración corresponden a la versión inicial.
+  if (!usuario?.activo || (usuario.versionSesion ?? 0) !== versionSesion) return null;
+  return usuarioDeSesion(usuario);
+}
+
+function puedeEliminarVendedor(usuario) {
+  return !usuario.tuvoVentas && usuario._count.ventas === 0 && usuario._count.ajustesCuenta === 0;
 }
 
 function vendedorPublico(usuario) {
   return {
     ...usuarioDeSesion(usuario),
     activo: usuario.activo,
+    puedeEliminar: puedeEliminarVendedor(usuario),
     clientesAsignados: (usuario.clientesAsignados ?? []).map(({ cliente }) => cliente),
   };
 }
@@ -66,21 +73,68 @@ async function listarVendedores() {
   return vendedores.map(vendedorPublico);
 }
 
-async function actualizarPermisosVendedor(id, permisos, clienteIds) {
+function validarIdVendedor(id) {
   if (!/^[1-9]\d*$/.test(id) || Number(id) > 2147483647) {
     throw new AppError("ID de vendedor inválido");
   }
+  return Number(id);
+}
 
+function validarClaveVendedor(password) {
+  if (typeof password !== "string" || !password.trim() || Array.from(password).length < 8) {
+    throw new AppError("La contraseña debe tener al menos 8 caracteres.");
+  }
+  if (Buffer.byteLength(password, "utf8") > 72) {
+    throw new AppError("La contraseña es demasiado larga. El máximo es de 72 bytes.");
+  }
+}
+
+async function actualizarPermisosVendedor(id, permisos, clienteIds) {
+  const vendedorId = validarIdVendedor(id);
   validarPermisos(permisos);
   validarClientes(clienteIds);
   try {
-    const vendedor = await authRepository.updatePermisosVendedor(Number(id), permisos, clienteIds);
+    const vendedor = await authRepository.updatePermisosVendedor(vendedorId, permisos, clienteIds);
     return vendedorPublico(vendedor);
   } catch (error) {
     if (error.code === "P2003") throw new AppError("Un cliente seleccionado ya no existe.");
     if (error.code === "P2025") throw new AppError("Vendedor no encontrado", 404);
     throw error;
   }
+}
+
+async function actualizarAccesoVendedor(id, datos) {
+  try {
+    return vendedorPublico(await authRepository.updateAccesoVendedor(id, datos));
+  } catch (error) {
+    if (error.code === "P2025") throw new AppError("Vendedor no encontrado", 404);
+    throw error;
+  }
+}
+
+function cambiarEstadoVendedor(id, activo) {
+  const vendedorId = validarIdVendedor(id);
+  if (typeof activo !== "boolean") throw new AppError("Indicá si la cuenta debe estar activa.");
+  return actualizarAccesoVendedor(vendedorId, { activo });
+}
+
+async function cambiarClaveVendedor(id, password) {
+  const vendedorId = validarIdVendedor(id);
+  validarClaveVendedor(password);
+  return actualizarAccesoVendedor(vendedorId, { password: await bcrypt.hash(password, 10) });
+}
+
+async function eliminarVendedor(id) {
+  const vendedorId = validarIdVendedor(id);
+  return authRepository.transaction(async (tx) => {
+    const vendedor = await authRepository.findVendedorParaEliminar(tx, vendedorId);
+    if (!vendedor) throw new AppError("Vendedor no encontrado", 404);
+    if (!puedeEliminarVendedor(vendedor)) {
+      throw new AppError("La cuenta tiene historial de ventas o ajustes. Podés desactivarla para conservar sus registros.", 409);
+    }
+    await authRepository.deleteVendedor(tx, vendedorId);
+    return { ok: true };
+  });
 }
 
 async function registrarUsuario(dto) {
@@ -102,6 +156,7 @@ async function registrarUsuario(dto) {
 }
 
 function registrarVendedor(dto) {
+  validarClaveVendedor(dto.password);
   if (dto.permisos !== undefined) validarPermisos(dto.permisos);
   validarClientes(dto.clienteIds);
   return crearUsuario(dto, "vendedor");
@@ -186,6 +241,7 @@ async function login(dto) {
       id: usuario.id,
       username: usuario.username,
       rol: usuario.rol,
+      versionSesion: usuario.versionSesion ?? 0,
     },
     env.jwtSecret,
     { expiresIn: "8h" },
@@ -201,6 +257,9 @@ async function login(dto) {
 
 module.exports = {
   actualizarPermisosVendedor,
+  cambiarClaveVendedor,
+  cambiarEstadoVendedor,
+  eliminarVendedor,
   listarVendedores,
   login,
   obtenerUsuarioDeSesion,

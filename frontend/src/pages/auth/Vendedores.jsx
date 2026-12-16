@@ -48,6 +48,39 @@ function resumenClientes(cantidad) {
   return cantidad === 1 ? "1 cliente asignado" : `${cantidad} clientes asignados`;
 }
 
+function validarContrasena(password) {
+  if (!password.trim() || [...password].length < 8) {
+    return "Usá una contraseña de al menos 8 caracteres que no sean solo espacios.";
+  }
+  if (new TextEncoder().encode(password).length > 72) {
+    return "La contraseña supera los 72 bytes. Acortala, especialmente si incluye emojis o acentos.";
+  }
+  return "";
+}
+
+function DialogoVendedor({ guardando, onCancelar, compacto, children }) {
+  const dialogoRef = useRef(null);
+  useEffect(() => {
+    const dialogo = dialogoRef.current;
+    dialogo.showModal();
+    return () => dialogo.close();
+  }, []);
+
+  return (
+    <dialog
+      ref={dialogoRef}
+      aria-labelledby="titulo-vendedor"
+      className={compacto ? `${styles.dialogo} ${styles.compacto}` : styles.dialogo}
+      onCancel={(evento) => {
+        evento.preventDefault();
+        if (!guardando) onCancelar();
+      }}
+    >
+      {children}
+    </dialog>
+  );
+}
+
 function BuscadorClientes({ asignados, onCambiar }) {
   const [busqueda, setBusqueda] = useState("");
   const [pagina, setPagina] = useState(1);
@@ -189,7 +222,6 @@ function EditorVendedor({ vendedor, onCancelar, onGuardado }) {
   ));
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState("");
-  const dialogoRef = useRef(null);
   const hayCambios = opciones.some(({ clave }) => permisos[clave] !== vendedor.permisos[clave])
     || asignados.size !== clientesIniciales.length
     || clientesIniciales.some(({ id }) => !asignados.has(id));
@@ -203,17 +235,15 @@ function EditorVendedor({ vendedor, onCancelar, onGuardado }) {
     });
   }
 
-  useEffect(() => {
-    const dialogo = dialogoRef.current;
-    dialogo.showModal();
-    return () => dialogo.close();
-  }, []);
-
   async function guardar(evento) {
     evento.preventDefault();
     if (guardando) return;
 
     const datosCuenta = creando ? Object.fromEntries(new FormData(evento.currentTarget)) : {};
+    if (creando) {
+      const problema = validarContrasena(datosCuenta.password);
+      if (problema) return setError(problema);
+    }
     const ruta = creando ? "/auth/vendedores" : `/auth/vendedores/${vendedor.id}/permisos`;
     setGuardando(true);
     setError("");
@@ -237,15 +267,7 @@ function EditorVendedor({ vendedor, onCancelar, onGuardado }) {
   }
 
   return (
-    <dialog
-      ref={dialogoRef}
-      aria-labelledby="titulo-vendedor"
-      className={styles.dialogo}
-      onCancel={(evento) => {
-        evento.preventDefault();
-        if (!guardando) onCancelar();
-      }}
-    >
+    <DialogoVendedor guardando={guardando} onCancelar={onCancelar}>
       <form className={styles.formulario} onSubmit={guardar}>
         <header>
           <h2 id="titulo-vendedor" className={styles.titulo}>
@@ -270,7 +292,7 @@ function EditorVendedor({ vendedor, onCancelar, onGuardado }) {
               </label>
               <label className={`${auth.inputGroup} ${auth.label}`}>
                 Contraseña
-                <input className={auth.input} name="password" type="password" autoComplete="new-password" required />
+                <input className={auth.input} name="password" type="password" autoComplete="new-password" placeholder="Mínimo 8 caracteres" required />
               </label>
             </div>
           )}
@@ -319,7 +341,141 @@ function EditorVendedor({ vendedor, onCancelar, onGuardado }) {
           </div>
         </footer>
       </form>
-    </dialog>
+    </DialogoVendedor>
+  );
+}
+
+function GestionCuenta({ vendedor, onCancelar, onGuardado }) {
+  const [accion, setAccion] = useState(null);
+  const [guardando, setGuardando] = useState(false);
+  const [error, setError] = useState("");
+  const [puedeEliminar, setPuedeEliminar] = useState(vendedor.puedeEliminar === true);
+  const { id, nombre, username, activo } = vendedor;
+  const cambiarClave = accion === "password";
+  const eliminar = accion === "eliminar";
+  const tituloEstado = activo ? "Desactivar cuenta" : "Reactivar cuenta";
+  const titulos = { password: "Cambiar contraseña", estado: tituloEstado, eliminar: "Eliminar cuenta" };
+  const confirmar = {
+    password: "Guardar contraseña",
+    estado: activo ? "Confirmar desactivación" : "Confirmar reactivación",
+    eliminar: "Eliminar definitivamente",
+  };
+
+  async function guardar(evento) {
+    evento.preventDefault();
+    if (!accion || guardando || (eliminar && !puedeEliminar)) return;
+    let cuerpo;
+    if (cambiarClave) {
+      const campos = new FormData(evento.currentTarget);
+      const password = campos.get("password");
+      const problema = validarContrasena(password);
+      if (problema) return setError(problema);
+      if (password !== campos.get("repetir")) return setError("Las contraseñas no coinciden.");
+      cuerpo = { password };
+    } else if (accion === "estado") {
+      cuerpo = { activo: !activo };
+    }
+
+    setGuardando(true);
+    setError("");
+    try {
+      const ruta = `${API_URL}/auth/vendedores/${id}`;
+      const respuesta = await apiFetch(eliminar ? ruta : `${ruta}/${accion}`, eliminar ? {
+        method: "DELETE",
+      } : {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(cuerpo),
+      });
+      const datos = await respuesta.json().catch(() => null);
+      if (!respuesta.ok || (eliminar ? !datos?.ok : datos?.id !== id)) {
+        if (eliminar && respuesta.status === 409) setPuedeEliminar(false);
+        setError(datos?.error || "No se pudo actualizar la cuenta.");
+        return;
+      }
+      const mensajes = {
+        password: `Se cambió la contraseña de @${username}.`,
+        estado: `Se ${activo ? "desactivó" : "reactivó"} la cuenta de @${username}.`,
+        eliminar: `Se eliminó la cuenta de @${username}.`,
+      };
+      onGuardado(eliminar ? null : datos, mensajes[accion]);
+    } catch {
+      setError("No se pudo conectar con el servidor. Volvé a intentarlo.");
+    } finally {
+      setGuardando(false);
+    }
+  }
+
+  return (
+    <DialogoVendedor compacto guardando={guardando} onCancelar={onCancelar}>
+      <form key={accion} className={styles.formulario} onSubmit={guardar}>
+        <header>
+          <h2 id="titulo-vendedor" className={styles.titulo}>{titulos[accion] || "Gestionar cuenta"}</h2>
+          <p className={styles.identidad}>{nombre} (@{username}) · {activo ? "Activa" : "Inactiva"}</p>
+        </header>
+        <fieldset disabled={guardando} className={styles.contenido}>
+          {!accion && (
+            <div className={styles.opcionesCuenta}>
+              <button type="button" onClick={() => setAccion("password")}>{titulos.password}</button>
+              <button type="button" onClick={() => setAccion("estado")}>{tituloEstado}</button>
+              <button type="button" className={styles.peligro} disabled={!puedeEliminar} onClick={() => setAccion("eliminar")}>
+                Eliminar cuenta
+              </button>
+              {!puedeEliminar && (
+                <p className={styles.ayuda}>
+                  Solo se pueden eliminar cuentas sin ventas ni ajustes registrados.
+                  {activo && " Podés desactivar la cuenta para bloquear el acceso y conservar su historial."}
+                </p>
+              )}
+            </div>
+          )}
+          {cambiarClave && (
+            <div className={auth.form}>
+              <label className={`${auth.inputGroup} ${auth.label}`}>
+                Nueva contraseña
+                <input className={auth.input} name="password" type="password" autoComplete="new-password" placeholder="Mínimo 8 caracteres" required />
+              </label>
+              <label className={`${auth.inputGroup} ${auth.label}`}>
+                Repetir contraseña
+                <input className={auth.input} name="repetir" type="password" autoComplete="new-password" required />
+              </label>
+              <p className={styles.ayuda}>
+                Se cerrarán las sesiones abiertas de este vendedor.
+                {!activo && " La cuenta seguirá inactiva."}
+              </p>
+            </div>
+          )}
+          {accion === "estado" && (
+            <p className={styles.aviso}>
+              {activo
+                ? "Se cerrarán las sesiones del vendedor y no podrá ingresar. Se conservan sus ventas, clientes asignados y permisos."
+                : "El vendedor podrá volver a iniciar sesión con su contraseña actual. Se conservan sus clientes asignados y permisos."}
+            </p>
+          )}
+          {eliminar && (
+            <p className={styles.aviso}>
+              Vas a eliminar la cuenta de <strong>@{username}</strong> y sus asignaciones. Los clientes se conservan.
+              Esta acción es permanente.
+            </p>
+          )}
+        </fieldset>
+        <footer className={styles.pie}>
+          {error && <p role="alert" className={auth.errorBox}>{error}</p>}
+          <div className={styles.acciones}>
+            <button type="button" disabled={guardando} onClick={onCancelar}>{accion ? "Cancelar" : "Cerrar"}</button>
+            {accion && (
+              <button
+                type="submit"
+                className={eliminar ? styles.eliminar : styles.primario}
+                disabled={guardando || (eliminar && !puedeEliminar)}
+              >
+                <LoadingContent loading={guardando} loadingText="Guardando...">{confirmar[accion]}</LoadingContent>
+              </button>
+            )}
+          </div>
+        </footer>
+      </form>
+    </DialogoVendedor>
   );
 }
 
@@ -328,6 +484,7 @@ export default function Vendedores() {
   const [errorCarga, setErrorCarga] = useState("");
   const [intento, setIntento] = useState(0);
   const [edicion, setEdicion] = useState(null);
+  const [cuenta, setCuenta] = useState(null);
   const [mensaje, setMensaje] = useState("");
 
   useEffect(() => {
@@ -365,6 +522,15 @@ export default function Vendedores() {
       : `Se guardaron los permisos y clientes de @${datos.username}.`
     );
     setEdicion(null);
+  }
+
+  function guardarCuenta(datos, confirmacion) {
+    setVendedores((actuales) => datos
+      ? actuales.map((vendedor) => vendedor.id === datos.id ? datos : vendedor)
+      : actuales.filter((vendedor) => vendedor.id !== cuenta.id)
+    );
+    setMensaje(confirmacion);
+    setCuenta(null);
   }
 
   return (
@@ -405,19 +571,34 @@ export default function Vendedores() {
                 <p className={styles.cantidad}>{resumenClientes(vendedor.clientesAsignados?.length)}</p>
                 <p className={styles.ayuda}>{resumenPermisos(vendedor.permisos)}</p>
               </div>
-              <button
-                type="button"
-                aria-label={`Editar permisos de @${vendedor.username}`}
-                onClick={() => abrirEditor(vendedor)}
-              >
-                Editar permisos
-              </button>
+              <div className={styles.accionesFila}>
+                <button
+                  type="button"
+                  aria-label={`Editar permisos de @${vendedor.username}`}
+                  onClick={() => abrirEditor(vendedor)}
+                >
+                  Editar permisos
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Gestionar cuenta de @${vendedor.username}`}
+                  onClick={() => {
+                    setMensaje("");
+                    setCuenta(vendedor);
+                  }}
+                >
+                  Gestionar cuenta
+                </button>
+              </div>
             </li>
           ))}
         </ul>
       )}
       {edicion && (
         <EditorVendedor vendedor={edicion} onCancelar={() => setEdicion(null)} onGuardado={guardarResultado} />
+      )}
+      {cuenta && (
+        <GestionCuenta vendedor={cuenta} onCancelar={() => setCuenta(null)} onGuardado={guardarCuenta} />
       )}
     </section>
   );

@@ -66,6 +66,30 @@ router.patch("/vendedores/:id/permisos", async (req, res) => {
   }
 });
 
+router.patch("/vendedores/:id/estado", async (req, res) => {
+  try {
+    res.json(await authService.cambiarEstadoVendedor(req.params.id, req.body?.activo));
+  } catch (error) {
+    handleControllerError(res, error, "No se pudo cambiar el estado de la cuenta.");
+  }
+});
+
+router.patch("/vendedores/:id/password", async (req, res) => {
+  try {
+    res.json(await authService.cambiarClaveVendedor(req.params.id, req.body?.password));
+  } catch (error) {
+    handleControllerError(res, error, "No se pudo cambiar la contraseña.");
+  }
+});
+
+router.delete("/vendedores/:id", async (req, res) => {
+  try {
+    res.json(await authService.eliminarVendedor(req.params.id));
+  } catch (error) {
+    handleControllerError(res, error, "No se pudo eliminar la cuenta.");
+  }
+});
+
 router.get("/me", authMiddleware, (req, res) => {
   res.json({
     mensaje: "Usuario autenticado",
