@@ -26,6 +26,7 @@ let usuarios;
 let siguienteUsuarioId;
 let asignaciones;
 let ajustesCuenta;
+let eventos;
 let ventas;
 let server;
 
@@ -147,6 +148,9 @@ function buscarVenta({ where, include }) {
 }
 
 const prismaDoble = {
+  auditoria: {
+    async create({ data }) { eventos.push(data); },
+  },
   $transaction(operacion) {
     return Array.isArray(operacion) ? Promise.all(operacion) : operacion(prismaDoble);
   },
@@ -357,6 +361,7 @@ after(async () => {
 });
 
 beforeEach(() => {
+  eventos = [];
   ajustesCuenta = [];
   asignaciones = new Map([
     [vendedor.id, new Set([cliente.id])],
@@ -614,6 +619,14 @@ test("editar, corregir pagos y borrar son operaciones limitadas al autor aunque 
   const correccion = await request("/ventas/3/pago", { ...pago, token: firmar(administrador) });
   assert.equal(correccion.data.saldoPendiente, 440);
   assert.equal(correccion.data.usuario.id, otroVendedor.id);
+  const historial = eventos.filter(({ modulo }) => modulo === "Ventas");
+  assert.deepEqual(historial.map(({ accion, usuarioId }) => [accion, usuarioId]), [
+    ["Pago corregido", vendedor.id], ["Venta eliminada", vendedor.id],
+    ["Venta modificada", administrador.id], ["Pago corregido", administrador.id],
+  ]);
+  assert.match(historial[1].detalle, /Venta #4.*75,00/);
+  assert.match(historial[2].detalle, /Venta #3.*500,00.*→.*490,00.*Descuento.*10,00/);
+  assert.match(historial[3].detalle, /Venta #3.*0,00.*→.*50,00/);
 });
 
 test("solo administración registra o modifica clientes y fija precios y listas", async () => {
@@ -968,6 +981,10 @@ test("un vendedor registra la venta a su nombre aunque el formulario indique otr
   assert.ok([200, 201].includes(alta.status), JSON.stringify(alta.data));
   assert.equal(alta.data.total, 200);
   assert.equal(ventas.find(({ id }) => id === alta.data.id).usuarioId, vendedor.id);
+  assert.equal(eventos.length, 1);
+  assert.equal(eventos[0].usuarioId, vendedor.id);
+  assert.equal(eventos[0].accion, "Venta creada");
+  assert.match(eventos[0].detalle, /200,00/);
 
   const ajena = await request(`/ventas/${alta.data.id}`, { token: firmar(otroVendedor) });
   assert.equal(ajena.status, 404);
@@ -1170,6 +1187,16 @@ test("eliminar una cuenta de prueba revoca su sesión y mantiene los clientes y 
   assert.equal((await loginPrueba()).status, 401);
   assert.equal((await gestionarCuenta(cuenta.id, "")).status, 404);
   assert.equal(asignaciones.has(cuenta.id), false);
+  assert.deepEqual(eventos.map(({ accion, username }) => [accion, username]), [
+    ["Vendedor creado", administrador.username],
+    ["Inicio de sesión", cuenta.username],
+    ["Vendedor eliminado", administrador.username],
+  ]);
+  assert.ok(eventos[2].detalle.includes(cuenta.username));
+  const historial = JSON.stringify(eventos);
+  for (const privado of [cuentaPrueba.password, cuentaPrueba.email, sesion.data.token, "$2b$"]) {
+    assert.equal(historial.includes(privado), false);
+  }
   const admin = { token: firmar(administrador) };
   assert.deepEqual((await request("/clientes", admin)).data, clientes);
   const listado = await request("/auth/vendedores", admin);

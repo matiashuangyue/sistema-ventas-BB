@@ -11,6 +11,9 @@ con sus hashes de contraseña y permisos, las asignaciones de clientes,
 el catálogo con existencias y precios, los clientes, las ventas, las compras,
 sus detalles, los cobros y los ajustes de cuenta corriente.
 
+El [historial de auditoría](auditoria.md) queda fuera del archivo. Al
+restaurar una copia se conserva el historial de la base de destino.
+
 La copia es una descarga manual de hasta 50 MB. No se guarda una segunda copia
 en el servidor. Los borradores de venta quedan en el navegador de cada usuario.
 Podés comprobar que el archivo se lee correctamente con **Elegir archivo**
@@ -25,18 +28,21 @@ y luego **Quitar archivo**.
    Elegí **Continuar con la restauración**, escribí `RESTAURAR` y pulsá **Restaurar copia**.
 4. Iniciá sesión de nuevo y verificá los datos antes de retomar las operaciones.
 
-**La restauración reemplaza todos los datos y descarta los cambios posteriores
+**La restauración reemplaza los datos operativos y descarta los cambios posteriores
 a la copia.** También vuelve a aplicar las contraseñas, los permisos y el estado
 de las cuentas de esa fecha. Revisá en particular las cuentas que se hubieran
 desactivado desde entonces. Las sesiones anteriores dejan de ser válidas.
+
+Si la copia quita la cuenta `administrador` o cambia su identificador,
+rol, estado o contraseña, solo esa cuenta puede confirmar la restauración.
 
 Si PostgreSQL rechaza un cambio, se revierte toda la operación. Si se corta la
 conexión durante la confirmación, comprobá el estado del sistema antes de repetirla.
 
 ## Configuración del servidor
 
-Desplegá el backend y el frontend actualizados. Esta función no requiere
-migraciones nuevas. Para cifrar las copias, se recomienda configurar
+Desplegá el backend y el frontend actualizados con las migraciones al día.
+Para cifrar las copias, se recomienda configurar
 `BACKUP_SECRET` con una clave aleatoria estable de al menos 32 caracteres
 antes de la primera descarga. Si queda vacía se deriva la clave de `JWT_SECRET`.
 

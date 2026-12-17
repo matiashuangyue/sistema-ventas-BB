@@ -170,6 +170,7 @@ function findVentaWithDetalles(client, id, autorId) {
   return client.venta.findUnique({
     where: { id, ...alcanceVenta(autorId) },
     include: {
+      cliente: { select: { nombre: true } },
       cobros: true,
       detalles: true,
     },

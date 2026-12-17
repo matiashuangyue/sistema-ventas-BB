@@ -1,5 +1,6 @@
 const AppError = require("../../../shared/errors/app-error");
 const logger = require("../../../shared/logger/logger");
+const { conAuditoria } = require("../../auditoria/services/registro");
 const clientesRepository = require("../repositories/clientes.repository");
 
 function dataFromDto(dto) {
@@ -58,7 +59,10 @@ async function crearCliente(dto) {
     throw new AppError("El nombre es obligatorio");
   }
 
-  const cliente = await clientesRepository.createCliente(dataFromDto(dto));
+  const cliente = await conAuditoria("Clientes", "Cliente creado",
+    (tx) => clientesRepository.createCliente(dataFromDto(dto), tx),
+    ({ id, nombre }) => `Cliente #${id} (${nombre})`,
+  );
 
   logger.info(`Cliente creado correctamente con id ${cliente.id}`);
 
@@ -159,7 +163,10 @@ async function actualizarCliente(id, dto) {
     throw new AppError("El nombre es obligatorio");
   }
 
-  const cliente = await clientesRepository.updateCliente(Number(id), dataFromDto(dto));
+  const cliente = await conAuditoria("Clientes", "Cliente actualizado",
+    (tx) => clientesRepository.updateCliente(Number(id), dataFromDto(dto), tx),
+    ({ id, nombre }) => `Cliente #${id} (${nombre})`,
+  );
 
   logger.info(`Cliente ${id} actualizado correctamente`);
 

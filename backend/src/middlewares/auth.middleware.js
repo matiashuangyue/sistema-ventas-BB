@@ -1,6 +1,7 @@
 const jwt = require("jsonwebtoken");
 
 const env = require("../config/env");
+const { conAutor } = require("../modules/auditoria/services/registro");
 const authService = require("../modules/auth/services/auth.service");
 
 async function authMiddleware(req, res, next) {
@@ -27,7 +28,7 @@ async function authMiddleware(req, res, next) {
 
   req.user = usuario;
   req.versionSesion = versionSesion ?? 0;
-  next();
+  conAutor(usuario, next);
 }
 
 module.exports = authMiddleware;

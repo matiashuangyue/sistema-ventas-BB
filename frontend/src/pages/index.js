@@ -1,3 +1,4 @@
+export { Auditoria, puedeVerAuditoria } from "./auditoria";
 export { Login, Signup, Vendedores } from "./auth";
 export { Clientes } from "./clientes";
 export { Cobranzas } from "./cobranzas";

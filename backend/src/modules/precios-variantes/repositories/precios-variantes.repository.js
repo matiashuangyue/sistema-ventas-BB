@@ -12,10 +12,14 @@ function createManyPreciosVariantes(data, client = prisma) {
   return client.precioVariante.createMany({ data });
 }
 
-function deletePrecioVariante(id) {
-  return prisma.precioVariante.delete({
+function deletePrecioVariante(id, client = prisma) {
+  return client.precioVariante.delete({
     where: { id },
   });
+}
+
+function lockPrecio(client, id) {
+  return client.$queryRaw`SELECT precio FROM "PrecioVariante" WHERE id = ${id} FOR UPDATE`;
 }
 
 function findByEscala(varianteId, listaPrecioId, cantidadMinima, client = prisma) {
@@ -108,6 +112,7 @@ module.exports = {
   findByEscalaForVariantes,
   findVariantesByProducto,
   findManyWithRelations,
+  lockPrecio,
   transaction,
   updateManyPreciosVariantesByIds,
   updatePrecioVariante,

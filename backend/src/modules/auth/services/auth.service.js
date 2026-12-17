@@ -5,14 +5,28 @@ const env = require("../../../config/env");
 const AppError = require("../../../shared/errors/app-error");
 const logger = require("../../../shared/logger/logger");
 const authRepository = require("../repositories/auth.repository");
+const { conAuditoria, registrarEvento } = require("../../auditoria/services/registro");
 
-const PERMISOS_VENDEDOR = [
-  "modificarVentas",
-  "eliminarVentas",
-  "cobranzas",
-  "clientes",
-  "productos",
-];
+const etiquetasPermisos = {
+  modificarVentas: "modificar ventas",
+  eliminarVentas: "eliminar ventas",
+  cobranzas: "cobranzas",
+  clientes: "clientes",
+  productos: "productos",
+};
+const PERMISOS_VENDEDOR = Object.keys(etiquetasPermisos);
+
+function cuenta(usuario) {
+  return `@${usuario.username} (#${usuario.id})`;
+}
+
+function describirPermisos(vendedor) {
+  const extras = PERMISOS_VENDEDOR.filter((p) => vendedor.permisos?.[p] === true)
+    .map((p) => etiquetasPermisos[p]);
+  const cantidad = vendedor.clientesAsignados.length;
+  const asignaciones = cantidad === 1 ? "1 cliente asignado" : `${cantidad} clientes asignados`;
+  return `${cuenta(vendedor)} · ${extras.join(", ") || "Solo venta"} · ${asignaciones}`;
+}
 
 function normalizarPermisos(permisos) {
   return Object.fromEntries(
@@ -94,7 +108,9 @@ async function actualizarPermisosVendedor(id, permisos, clienteIds) {
   validarPermisos(permisos);
   validarClientes(clienteIds);
   try {
-    const vendedor = await authRepository.updatePermisosVendedor(vendedorId, permisos, clienteIds);
+    const vendedor = await conAuditoria("Usuarios", "Permisos actualizados",
+      (tx) => authRepository.updatePermisosVendedor(vendedorId, permisos, clienteIds, tx),
+      describirPermisos);
     return vendedorPublico(vendedor);
   } catch (error) {
     if (error.code === "P2003") throw new AppError("Un cliente seleccionado ya no existe.");
@@ -103,9 +119,11 @@ async function actualizarPermisosVendedor(id, permisos, clienteIds) {
   }
 }
 
-async function actualizarAccesoVendedor(id, datos) {
+async function actualizarAccesoVendedor(id, datos, accion) {
   try {
-    return vendedorPublico(await authRepository.updateAccesoVendedor(id, datos));
+    const vendedor = await conAuditoria("Usuarios", accion,
+      (tx) => authRepository.updateAccesoVendedor(id, datos, tx), cuenta);
+    return vendedorPublico(vendedor);
   } catch (error) {
     if (error.code === "P2025") throw new AppError("Vendedor no encontrado", 404);
     throw error;
@@ -115,13 +133,13 @@ async function actualizarAccesoVendedor(id, datos) {
 function cambiarEstadoVendedor(id, activo) {
   const vendedorId = validarIdVendedor(id);
   if (typeof activo !== "boolean") throw new AppError("Indicá si la cuenta debe estar activa.");
-  return actualizarAccesoVendedor(vendedorId, { activo });
+  return actualizarAccesoVendedor(vendedorId, { activo }, activo ? "Cuenta reactivada" : "Cuenta desactivada");
 }
 
 async function cambiarClaveVendedor(id, password) {
   const vendedorId = validarIdVendedor(id);
   validarClaveVendedor(password);
-  return actualizarAccesoVendedor(vendedorId, { password: await bcrypt.hash(password, 10) });
+  return actualizarAccesoVendedor(vendedorId, { password: await bcrypt.hash(password, 10) }, "Contraseña cambiada");
 }
 
 async function eliminarVendedor(id) {
@@ -132,7 +150,8 @@ async function eliminarVendedor(id) {
     if (!puedeEliminarVendedor(vendedor)) {
       throw new AppError("La cuenta tiene historial de ventas o ajustes. Podés desactivarla para conservar sus registros.", 409);
     }
-    await authRepository.deleteVendedor(tx, vendedorId);
+    const eliminado = await authRepository.deleteVendedor(tx, vendedorId);
+    await registrarEvento(tx, "Usuarios", "Vendedor eliminado", cuenta(eliminado));
     return { ok: true };
   });
 }
@@ -189,14 +208,23 @@ async function crearUsuario(dto, rol) {
 
   const passwordHash = await bcrypt.hash(dto.password, 10);
   try {
-    const usuario = await authRepository.createUsuario({
-      nombre: dto.nombre,
-      username: dto.username,
-      email: dto.email,
-      password: passwordHash,
-      rol,
-      ...(rol === "vendedor" && { permisos: normalizarPermisos(dto.permisos) }),
-    }, rol === "vendedor" ? dto.clienteIds : undefined);
+    const usuario = await authRepository.transaction(async (tx) => {
+      const nuevo = await authRepository.createUsuario({
+        nombre: dto.nombre,
+        username: dto.username,
+        email: dto.email,
+        password: passwordHash,
+        rol,
+        ...(rol === "vendedor" && { permisos: normalizarPermisos(dto.permisos) }),
+      }, rol === "vendedor" ? dto.clienteIds : undefined, tx);
+
+      if (rol === "vendedor") {
+        await registrarEvento(tx, "Usuarios", "Vendedor creado", describirPermisos(nuevo));
+      } else {
+        await registrarEvento(tx, "Usuarios", "Administrador registrado", "Alta por invitación", nuevo);
+      }
+      return nuevo;
+    });
 
     logger.info(
       `Usuario registrado correctamente con id ${usuario.id} y username ${usuario.username}`,
@@ -247,6 +275,7 @@ async function login(dto) {
     { expiresIn: "8h" },
   );
 
+  await registrarEvento(null, "Accesos", "Inicio de sesión", "Acceso al sistema", usuario);
   logger.info(`Login exitoso para usuario ${usuario.username}`);
 
   return {

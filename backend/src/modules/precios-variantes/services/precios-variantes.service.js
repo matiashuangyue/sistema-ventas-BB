@@ -1,6 +1,12 @@
 const AppError = require("../../../shared/errors/app-error");
 const logger = require("../../../shared/logger/logger");
+const { conAuditoria, registrarEvento, importe } = require("../../auditoria/services/registro");
 const preciosVariantesRepository = require("../repositories/precios-variantes.repository");
+
+function detallePrecio({ id, varianteId, listaPrecioId, cantidadMinima, precio }, anterior) {
+  const cambio = anterior == null ? importe(precio) : `${importe(anterior)} → ${importe(precio)}`;
+  return `Precio #${id} · Variante #${varianteId} · Lista #${listaPrecioId} · Desde ${cantidadMinima ?? 1} un. · ${cambio}`;
+}
 
 async function guardarPrecioVariante(dto) {
   logger.info(
@@ -28,22 +34,18 @@ async function guardarPrecioVariante(dto) {
   );
 
   if (existente) {
-    const precioActualizado =
-      await preciosVariantesRepository.updatePrecioVariante(existente.id, {
-      precio: Number(dto.precio),
-    });
-
-    logger.info(`Precio de variante actualizado correctamente con id ${existente.id}`);
-
-    return precioActualizado;
+    return actualizarPrecioVariante(existente.id, { precio: dto.precio });
   }
 
-  const precioCreado = await preciosVariantesRepository.createPrecioVariante({
-    varianteId,
-    listaPrecioId,
-    precio: Number(dto.precio),
-    cantidadMinima,
-  });
+  const precioCreado = await conAuditoria("Precios", "Precio creado",
+    (tx) => preciosVariantesRepository.createPrecioVariante({
+      varianteId,
+      listaPrecioId,
+      precio: Number(dto.precio),
+      cantidadMinima,
+    }, tx),
+    detallePrecio,
+  );
 
   logger.info(`Precio de variante creado correctamente con id ${precioCreado.id}`);
 
@@ -135,6 +137,11 @@ async function guardarPrecioPorProducto(dto) {
       tx,
     );
 
+    const alcance = `${variantes.length} ${variantes.length === 1 ? "variante" : "variantes"}`;
+    await registrarEvento(tx, "Precios", "Precios del producto actualizados",
+      `Producto #${productoId} · Lista #${listaPrecioId} · Desde ${cantidadMinima} un. · ${importe(precio)} · ${alcance}`,
+    );
+
     return {
       productoId,
       listaPrecioId,
@@ -167,13 +174,20 @@ async function listarPreciosVariantes() {
 async function actualizarPrecioVariante(id, dto) {
   logger.info(`Se inicia la actualizacion de precio de variante ${id}`);
 
-  const precio = await preciosVariantesRepository.updatePrecioVariante(Number(id), {
+  const cambios = {
     precio: dto.precio == null ? dto.precio : Number(dto.precio),
     cantidadMinima:
       dto.cantidadMinima == null ? dto.cantidadMinima : Number(dto.cantidadMinima),
     listaPrecioId:
       dto.listaPrecioId == null ? dto.listaPrecioId : Number(dto.listaPrecioId),
     varianteId: dto.varianteId == null ? dto.varianteId : Number(dto.varianteId),
+  };
+  const precio = await preciosVariantesRepository.transaction(async (tx) => {
+    const [anterior] = await preciosVariantesRepository.lockPrecio(tx, Number(id));
+    if (!anterior) throw new AppError("Precio no encontrado", 404);
+    const actualizado = await preciosVariantesRepository.updatePrecioVariante(Number(id), cambios, tx);
+    await registrarEvento(tx, "Precios", "Precio actualizado", detallePrecio(actualizado, anterior.precio));
+    return actualizado;
   });
 
   logger.info(`Precio de variante ${id} actualizado correctamente`);
@@ -184,7 +198,10 @@ async function actualizarPrecioVariante(id, dto) {
 async function eliminarPrecioVariante(id) {
   logger.info(`Se inicia la eliminacion de precio de variante ${id}`);
 
-  const precio = await preciosVariantesRepository.deletePrecioVariante(Number(id));
+  const precio = await conAuditoria("Precios", "Precio eliminado",
+    (tx) => preciosVariantesRepository.deletePrecioVariante(Number(id), tx),
+    detallePrecio,
+  );
 
   logger.info(`Precio de variante ${id} eliminado correctamente`);
 

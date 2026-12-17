@@ -1,6 +1,8 @@
 const { Prisma } = require("@prisma/client");
 const prisma = require("../../../lib/prisma");
 const AppError = require("../../../shared/errors/app-error");
+const { cuentaAuditoria, esTitular } = require("../../auditoria/acceso");
+const { registrarEvento } = require("../../auditoria/services/registro");
 const tablas = require("../tablas");
 
 const nombresSQL = Prisma.join(tablas.map((tabla) => Prisma.raw(`"${tabla}"`)));
@@ -50,6 +52,21 @@ async function insertar(tx, tabla, filas) {
   }
 }
 
+async function protegerCuentaAuditoria(tx, admin, usuarios) {
+  if (esTitular(admin)) return;
+  // Otra cuenta no puede usar una copia antigua para cambiar las credenciales
+  // del titular mientras el historial privado permanece en la base.
+  const titular = await tx.usuario.findUnique({
+    where: cuentaAuditoria,
+    select: { id: true, password: true, activo: true },
+  });
+  if (!titular) return;
+  const copia = usuarios.find(esTitular);
+  if (copia?.id !== titular.id || copia.activo !== titular.activo || copia.password !== titular.password) {
+    throw new AppError("Solo la cuenta administrador puede restaurar una copia que cambie su acceso.", 403);
+  }
+}
+
 function reemplazarDatos(datos, sesion) {
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SET LOCAL lock_timeout = '5s'`;
@@ -58,9 +75,10 @@ function reemplazarDatos(datos, sesion) {
     // La sesión pudo vencer durante la subida o por otra restauración simultánea.
     const admin = await tx.usuario.findUnique({
       where: { id: sesion.id, activo: true, rol: "admin", versionSesion: sesion.versionSesion },
-      select: { id: true },
+      select: { id: true, nombre: true, username: true, rol: true },
     });
     if (!admin) throw new AppError("La sesión ya no es válida. Volvé a iniciar sesión.", 401);
+    await protegerCuentaAuditoria(tx, admin, datos.Usuario);
 
     const { _max } = await tx.usuario.aggregate({ _max: { versionSesion: true } });
     const ultimaVersion = datos.Usuario.reduce((max, u) => Math.max(max, u.versionSesion), _max.versionSesion);
@@ -73,6 +91,8 @@ function reemplazarDatos(datos, sesion) {
     for (const tabla of tablas) {
       await insertar(tx, tabla, tabla === "Usuario" ? usuarios : datos[tabla]);
     }
+    await registrarEvento(tx, "Copias de seguridad", "Copia restaurada",
+      `${usuarios.length} cuentas · ${datos.Cliente.length} clientes · ${datos.Venta.length} ventas`, admin);
   }, { timeout });
 }
 

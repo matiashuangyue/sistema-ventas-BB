@@ -26,6 +26,22 @@ model Usuario {
   clientesAsignados ClienteVendedor[]
 }
 
+// Identidad histórica, independiente de bajas de usuarios y restauraciones.
+model Auditoria {
+  id        Int      @id @default(autoincrement())
+  fecha     DateTime @default(now()) @db.Timestamptz(3)
+  usuarioId Int
+  nombre    String
+  username  String
+  rol       String
+  modulo    String
+  accion    String
+  detalle   String
+
+  @@index([fecha, id])
+  @@index([modulo, fecha, id])
+}
+
 model Cliente {
   id            Int      @id @default(autoincrement())
   nombre        String

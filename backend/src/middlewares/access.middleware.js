@@ -1,9 +1,16 @@
+const { esTitular } = require("../modules/auditoria/acceso");
+
 function prohibirAcceso(res) {
   return res.status(403).json({ error: "No tenés permiso para acceder a esta sección" });
 }
 
 function soloAdmin(req, res, next) {
   if (req.user.rol === "admin") return next();
+  return prohibirAcceso(res);
+}
+
+function soloCuentaAdministrador(req, res, next) {
+  if (esTitular(req.user)) return next();
   return prohibirAcceso(res);
 }
 
@@ -25,4 +32,4 @@ function requierePermiso(permiso, consultaParaVender) {
   };
 }
 
-module.exports = { adminOVendedor, requierePermiso, soloAdmin };
+module.exports = { adminOVendedor, requierePermiso, soloAdmin, soloCuentaAdministrador };

@@ -1,7 +1,7 @@
 const prisma = require("../../../lib/prisma");
 
-function createListaPrecio(data) {
-  return prisma.listaPrecio.create({ data });
+function createListaPrecio(data, client = prisma) {
+  return client.listaPrecio.create({ data });
 }
 
 function findByNombre(nombre) {

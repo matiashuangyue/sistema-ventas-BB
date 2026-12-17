@@ -77,7 +77,7 @@ function DialogoRestaurar({ copia, onCancelar, onCopiaRestaurada }) {
         <h3 id="titulo-restaurar">Confirmar restauración</h3>
         <p>Copia del <strong>{copia.fecha}</strong> · {copia.archivo.name}</p>
         <p className={styles.aviso} id="aviso-restaurar">
-          <strong>Se reemplazarán todos los datos del sistema</strong>, incluidas las cuentas,
+          <strong>Se restaurarán los datos de la copia</strong>, incluidas las cuentas,
           contraseñas y permisos. Se perderán los cambios posteriores a la copia y se cerrarán
           todas las sesiones.
         </p>
@@ -227,8 +227,8 @@ export default function CopiasSeguridad({ onCopiaRestaurada }) {
             ))}
           </dl>
           <p>
-            La restauración reemplaza todos los datos actuales. Antes de continuar, descargá una
-            copia actual y pedí que nadie use el sistema durante la restauración.
+            La restauración reemplaza los datos actuales de estas secciones por los de la copia.
+            Antes de continuar, descargá una copia actual y pedí que nadie use el sistema durante la restauración.
           </p>
           <div className={styles.acciones}>
             <button type="button" disabled={ocupado} onClick={() => setCopia(null)}>Quitar archivo</button>

@@ -2,6 +2,27 @@ const { createHash } = require("node:crypto");
 const AppError = require("../../../shared/errors/app-error");
 const logger = require("../../../shared/logger/logger");
 const ventasRepository = require("../repositories/ventas.repository");
+const { registrarEvento, importe } = require("../../auditoria/services/registro");
+
+function referenciaVenta(venta) {
+  const cliente = venta.clienteId ? `Cliente #${venta.clienteId}` : "Consumidor final";
+  return `Venta #${venta.id} · ${cliente}${venta.cliente?.nombre ? ` (${venta.cliente.nombre})` : ""}`;
+}
+
+function pago(forma, monto) {
+  return `${importe(monto)} (${forma.toLowerCase().replaceAll("_", " ")})`;
+}
+
+function resumenVenta(venta) {
+  const unidades = venta.detalles.reduce((suma, item) => suma + item.cantidad, 0);
+  return [
+    referenciaVenta(venta),
+    `${unidades} ${unidades === 1 ? "unidad" : "unidades"}`,
+    `Total ${importe(venta.total)}`,
+    venta.descuento > 0 && `Descuento ${importe(venta.descuento)}`,
+    `Pagado ${importe(venta.montoPagado)}`,
+  ].filter(Boolean).join(" · ");
+}
 
 const FORMAS_PAGO_VALIDAS = new Set([
   "EFECTIVO",
@@ -274,6 +295,10 @@ async function actualizarVenta(id, dto, autorId) {
       const variantes = [...new Set([...cantidadesAnteriores.keys(), ...cantidadesNuevas.keys()])]
         .sort((a, b) => a - b);
 
+      const cambios = [referenciaVenta(venta), `Total ${importe(venta.total)} → ${importe(total)}`];
+      if (descuento !== venta.descuento) {
+        cambios.push(`Descuento ${importe(venta.descuento)} → ${importe(descuento)}`);
+      }
       for (const varianteId of variantes) {
         const anterior = cantidadesAnteriores.get(varianteId) || 0;
         const cantidad = cantidadesNuevas.get(varianteId) || 0;
@@ -285,6 +310,7 @@ async function actualizarVenta(id, dto, autorId) {
         }
         const delta = anterior - cantidad;
         if (delta === 0) continue;
+        cambios.push(`Variante #${varianteId} (${variante.nombre}) × ${anterior} → ${cantidad}`);
         const actualizado = await ventasRepository.adjustStockForEdit(tx, varianteId, delta);
         if (actualizado.count !== 1) {
           throw new AppError(`Stock insuficiente para ${variante.nombre}`);
@@ -300,6 +326,10 @@ async function actualizarVenta(id, dto, autorId) {
           subtotal: item.subtotal,
         };
         if (item.detalleId != null) {
+          const anterior = detallesOriginales.get(item.detalleId).precioUnitario;
+          if (anterior !== item.precioUnitario) {
+            cambios.push(`Precio de variante #${item.varianteId} ${importe(anterior)} → ${importe(item.precioUnitario)}`);
+          }
           await ventasRepository.updateVentaDetalle(tx, item.detalleId, data);
         } else {
           await ventasRepository.createVentaDetalle(tx, { ...data, ventaId });
@@ -307,10 +337,12 @@ async function actualizarVenta(id, dto, autorId) {
       }
 
       // Los cobros (incluidas sus fechas) se conservan: solo cambia la deuda.
-      return ventasRepository.updateVenta(tx, ventaId, {
+      const actualizada = await ventasRepository.updateVenta(tx, ventaId, {
         subtotal, descuento, total, saldoPendiente,
         estadoPago: calcularEstadoPago(total, venta.montoPagado),
       });
+      await registrarEvento(tx, "Ventas", "Venta modificada", cambios.join(" · "));
+      return actualizada;
     }, { timeout: 30000 });
 
     logger.info(`Venta ${ventaId} editada correctamente`);
@@ -506,7 +538,15 @@ async function crearVenta(dto, usuarioId = null, rol) {
         });
       }
 
-      return ventasRepository.findVentaByIdInTransaction(tx, nuevaVenta.id);
+      const venta = await ventasRepository.findVentaByIdInTransaction(tx, nuevaVenta.id);
+      const detalle = [
+        resumenVenta(venta),
+        formaPago.toLowerCase().replaceAll("_", " "),
+        aumentoPorcentaje > 0 && `Aumento del ${aumentoPorcentaje}%`,
+        items.some((item) => item.precioEditado != null) && "Precio editado",
+      ].filter(Boolean).join(" · ");
+      await registrarEvento(tx, "Ventas", "Venta creada", detalle);
+      return venta;
     },
     { timeout: 600000 },
   );
@@ -699,13 +739,16 @@ async function actualizarPagoVenta(id, dto, autorId) {
       });
     }
 
-    return ventasRepository.updateVenta(tx, venta.id, {
+    const detalle = `${referenciaVenta(venta)} · ${pago(venta.formaPago, venta.montoPagado)} → ${pago(formaPago, montoPagado)}`;
+    const actualizada = await ventasRepository.updateVenta(tx, venta.id, {
       formaPago,
       montoPagado,
       saldoPendiente,
       estadoPago,
       observacionesPago,
     });
+    await registrarEvento(tx, "Ventas", "Pago corregido", detalle);
+    return actualizada;
   }, { timeout: 30000 });
 
   logger.info(`Pago de venta ${ventaId} actualizado correctamente`);
@@ -741,6 +784,7 @@ async function eliminarVenta(id, autorId) {
     await ventasRepository.deleteVentaDetalles(tx, venta.id);
     await ventasRepository.deleteVenta(tx, venta.id);
 
+    await registrarEvento(tx, "Ventas", "Venta eliminada", resumenVenta(venta));
     return venta.id;
   }, { timeout: 30000 });
 

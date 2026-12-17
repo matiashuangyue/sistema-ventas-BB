@@ -1,6 +1,11 @@
 const AppError = require("../../../shared/errors/app-error");
 const logger = require("../../../shared/logger/logger");
+const { registrarEvento, conAuditoria } = require("../../auditoria/services/registro");
 const productosRepository = require("../repositories/productos.repository");
+
+function detalleProducto({ id, nombre, categoria }) {
+  return `Producto #${id} (${nombre}) · ${categoria || "Sin categoría"}`;
+}
 
 async function crearProducto(dto) {
   logger.info(`Se inicia la creacion del producto ${dto.nombre || "sin nombre"}`);
@@ -21,11 +26,10 @@ async function crearProducto(dto) {
     );
   }
 
-  const producto = await productosRepository.createProducto({
-    nombre,
-    categoria,
-    activo: true,
-  });
+  const producto = await conAuditoria("Productos", "Producto creado",
+    (tx) => productosRepository.createProducto({ nombre, categoria, activo: true }, tx),
+    detalleProducto,
+  );
 
   logger.info(`Producto creado correctamente con id ${producto.id}`);
 
@@ -81,10 +85,10 @@ async function actualizarProducto(id, dto) {
     throw new AppError("Ya existe un producto activo con ese nombre");
   }
 
-  const producto = await productosRepository.updateProducto(productoId, {
-    nombre,
-    categoria,
-  });
+  const producto = await conAuditoria("Productos", "Producto actualizado",
+    (tx) => productosRepository.updateProducto(productoId, { nombre, categoria }, tx),
+    detalleProducto,
+  );
 
   logger.info(`Producto ${productoId} actualizado correctamente`);
 
@@ -112,6 +116,9 @@ async function eliminarProducto(id) {
       tx,
     );
     const producto = await productosRepository.softDeleteProducto(productoId, tx);
+    await registrarEvento(tx, "Productos", "Producto eliminado",
+      `${detalleProducto(producto)} · ${variantes.count} ${variantes.count === 1 ? "variante eliminada" : "variantes eliminadas"}`,
+    );
 
     return {
       producto,

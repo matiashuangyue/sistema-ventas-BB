@@ -2,6 +2,7 @@ const { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } = 
 const env = require("../../../config/env");
 const AppError = require("../../../shared/errors/app-error");
 const repository = require("../repositories/backups.repository");
+const { registrarEvento } = require("../../auditoria/services/registro");
 const tablas = require("../tablas");
 
 const LIMITE = 50 * 1024 * 1024;
@@ -40,7 +41,9 @@ async function descargar() {
   if (Buffer.byteLength(contenido) + INICIO_DATOS + TAG_BYTES > LIMITE) {
     throw new AppError("Los datos superan el límite de 50 MB para una copia manual.", 413);
   }
-  return Buffer.concat([CABECERA, iv, cifrado.update(contenido), cifrado.final(), cifrado.getAuthTag()]);
+  const archivo = Buffer.concat([CABECERA, iv, cifrado.update(contenido), cifrado.final(), cifrado.getAuthTag()]);
+  await registrarEvento(null, "Copias de seguridad", "Copia generada", "Archivo preparado para descargar");
+  return archivo;
 }
 
 function abrir(archivo) {

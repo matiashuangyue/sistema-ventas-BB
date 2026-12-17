@@ -1,6 +1,7 @@
 const AppError = require("../../../shared/errors/app-error");
 const logger = require("../../../shared/logger/logger");
 const cobranzasRepository = require("../repositories/cobranzas.repository");
+const { registrarEvento, importe } = require("../../auditoria/services/registro");
 
 const ZONA_HORARIA_COBRANZAS = "America/Argentina/Buenos_Aires";
 
@@ -483,12 +484,14 @@ async function registrarAjuste(clienteId, dto, usuarioId = null) {
     await cobranzasRepository.lockCliente(tx, id);
     const cliente = await cobranzasRepository.findClienteConCuenta(id, tx);
     if (!cliente) throw new AppError("Cliente no encontrado", 404);
-    await cobranzasRepository.createAjuste(tx, {
+    const ajuste = await cobranzasRepository.createAjuste(tx, {
       clienteId: id,
       monto: dto.tipo === "DEBITO" ? monto : -monto,
       motivo,
       usuarioId: autorId,
     });
+    await registrarEvento(tx, "Cobranzas", "Ajuste de cuenta corriente",
+      `Ajuste #${ajuste.id} · Cliente #${id} (${cliente.nombre}) · ${importe(ajuste.monto)}`);
     return construirCuenta(await cobranzasRepository.findClienteConCuenta(id, tx));
   });
 }
@@ -500,6 +503,7 @@ async function registrarCobroCliente(clienteId, dto, vendedorId) {
     const cliente = await bloquearCuenta(tx, id, vendedorId);
     validarSaldoCobro(cliente, datos.monto);
     let restante = datos.monto;
+    const ventas = [];
     const pendientes = cliente.ventas
       .filter((venta) => venta.saldoPendiente > 0)
       .sort((a, b) => new Date(a.fecha) - new Date(b.fecha) || a.id - b.id);
@@ -507,6 +511,7 @@ async function registrarCobroCliente(clienteId, dto, vendedorId) {
       if (restante <= 0) break;
       const monto = Math.min(restante, venta.saldoPendiente);
       await aplicarCobroVenta(tx, venta, { ...datos, monto });
+      ventas.push(`#${venta.id}`);
       restante = redondearMonto(restante - monto);
     }
     if (restante > 0) {
@@ -518,7 +523,11 @@ async function registrarCobroCliente(clienteId, dto, vendedorId) {
         monto: restante,
       });
     }
-    return obtenerCuentaCorriente(id, vendedorId, tx);
+    const cuenta = await obtenerCuentaCorriente(id, vendedorId, tx);
+    const imputacion = ventas.length ? ` · ${ventas.length === 1 ? "Venta" : "Ventas"} ${ventas.join(", ")}` : "";
+    await registrarEvento(tx, "Cobranzas", "Cobro de cuenta corriente",
+      `Cliente #${id} (${cuenta.cliente.nombre}) · ${importe(datos.monto)} (${datos.formaPago.toLowerCase()})${imputacion}`);
+    return cuenta;
   });
 }
 
@@ -539,7 +548,10 @@ async function registrarCobro(dto, vendedorId) {
     validarSaldoCobro(cliente, datos.monto);
 
     await aplicarCobroVenta(tx, venta, datos);
-    return obtenerCuentaCorriente(cliente.id, vendedorId, tx);
+    const cuenta = await obtenerCuentaCorriente(cliente.id, vendedorId, tx);
+    await registrarEvento(tx, "Cobranzas", "Cobro de venta",
+      `Venta #${ventaId} · Cliente #${cliente.id} (${cuenta.cliente.nombre}) · ${importe(datos.monto)} (${datos.formaPago.toLowerCase()})`);
+    return cuenta;
   });
 }
 

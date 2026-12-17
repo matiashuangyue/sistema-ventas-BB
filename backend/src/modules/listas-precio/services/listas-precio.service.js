@@ -1,12 +1,14 @@
 const logger = require("../../../shared/logger/logger");
+const { conAuditoria } = require("../../auditoria/services/registro");
 const listasPrecioRepository = require("../repositories/listas-precio.repository");
 
 async function crearListaPrecio(dto) {
   logger.info(`Se inicia la creacion de lista de precio ${dto.nombre || "sin nombre"}`);
 
-  const lista = await listasPrecioRepository.createListaPrecio({
-    nombre: dto.nombre,
-  });
+  const lista = await conAuditoria("Precios", "Lista de precios creada",
+    (tx) => listasPrecioRepository.createListaPrecio({ nombre: dto.nombre }, tx),
+    ({ id, nombre }) => `Lista #${id} (${nombre})`,
+  );
 
   logger.info(`Lista de precio creada correctamente con id ${lista.id}`);
 

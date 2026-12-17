@@ -4,6 +4,7 @@ import LoadingContent from "./components/LoadingContent";
 import { API_URL, apiFetch } from "./config/api";
 import { getToken, getUser, logout } from "./services/auth";
 import {
+  Auditoria,
   Clientes,
   Cobranzas,
   CopiasSeguridad,
@@ -13,6 +14,7 @@ import {
   Reportes,
   Vendedores,
   Ventas,
+  puedeVerAuditoria,
 } from "./pages";
 
 const sections = [
@@ -24,6 +26,7 @@ const sections = [
   { key: "clientes", label: "Clientes", labelVendedor: "Mis clientes", Componente: Clientes, permiso: "clientes" },
   { key: "reportes", label: "Reportes", Componente: Reportes, rol: "admin" },
   { key: "vendedores", label: "Vendedores y permisos", Componente: Vendedores, rol: "admin" },
+  { key: "auditoria", label: "Auditoría", Componente: Auditoria, acceso: puedeVerAuditoria },
   { key: "copias", label: "Copias de seguridad", Componente: CopiasSeguridad, rol: "admin" },
 ];
 
@@ -37,7 +40,9 @@ function App() {
   const esVendedor = usuario?.rol === "vendedor";
   const permite = (permiso) => esAdmin || usuario?.permisos?.[permiso] === true;
   const disponibles = esAdmin || esVendedor
-    ? sections.filter(({ rol, permiso }) => (!rol || rol === usuario.rol) && (!permiso || permite(permiso)))
+    ? sections.filter(({ rol, permiso, acceso }) =>
+        (!rol || rol === usuario.rol) && (!permiso || permite(permiso)) && (!acceso || acceso(usuario))
+      )
     : [];
   const seccionInicial = esVendedor ? "mis-ventas" : "ventas";
   const actual = disponibles.find((section) => section.key === activeSection)

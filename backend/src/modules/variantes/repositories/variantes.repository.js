@@ -1,7 +1,15 @@
 const prisma = require("../../../lib/prisma");
 
-function createVariante(data) {
-  return prisma.variante.create({ data });
+function createVariante(data, client = prisma) {
+  return client.variante.create({ data });
+}
+
+function lockStock(client, id) {
+  return client.$queryRaw`
+    SELECT v.stock, p.nombre AS producto FROM "Variante" v
+    JOIN "Producto" p ON p.id = v."productoId"
+    WHERE v.id = ${id} AND v.activo AND p.activo
+    FOR UPDATE OF v`;
 }
 
 function findById(id, client = prisma) {
@@ -96,6 +104,7 @@ module.exports = {
   findByNombreAndProducto,
   findByNombreAndProductoExceptId,
   findPageWithRelations,
+  lockStock,
   softDeleteVariante,
   updateVariante,
 };

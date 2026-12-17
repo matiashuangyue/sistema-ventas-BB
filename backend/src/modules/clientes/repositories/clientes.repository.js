@@ -1,7 +1,7 @@
 const prisma = require("../../../lib/prisma");
 
-function createCliente(data) {
-  return prisma.cliente.create({ data });
+function createCliente(data, client = prisma) {
+  return client.cliente.create({ data });
 }
 
 function findCliente(where) {
@@ -50,8 +50,8 @@ function searchClientes(q, asignados) {
   });
 }
 
-function updateCliente(id, data) {
-  return prisma.cliente.update({
+function updateCliente(id, data, client = prisma) {
+  return client.cliente.update({
     where: { id },
     data,
   });

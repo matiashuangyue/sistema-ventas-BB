@@ -1,6 +1,11 @@
 const AppError = require("../../../shared/errors/app-error");
 const logger = require("../../../shared/logger/logger");
+const { conAuditoria } = require("../../auditoria/services/registro");
 const variantesRepository = require("../repositories/variantes.repository");
+
+function detalleVariante({ id, nombre, productoId }, producto) {
+  return `Variante #${id} (${nombre}) · Producto #${productoId}${producto ? ` (${producto})` : ""}`;
+}
 
 async function crearVariante(dto) {
   const productoId = Number(dto.productoId);
@@ -34,13 +39,16 @@ async function crearVariante(dto) {
     );
   }
 
-  const variante = await variantesRepository.createVariante({
-    nombre: dto.nombre.trim(),
-    stock: dto.stock ?? 0,
-    stockMinimo: dto.stockMinimo ?? 0,
-    productoId,
-    activo: true,
-  });
+  const variante = await conAuditoria("Productos", "Variante creada",
+    (tx) => variantesRepository.createVariante({
+      nombre: dto.nombre.trim(),
+      stock: dto.stock ?? 0,
+      stockMinimo: dto.stockMinimo ?? 0,
+      productoId,
+      activo: true,
+    }, tx),
+    (creada) => `${detalleVariante(creada, producto.nombre)} · Stock inicial ${creada.stock} · Mínimo ${creada.stockMinimo}`,
+  );
 
   logger.info(`Variante creada correctamente con id ${variante.id}`);
 
@@ -146,13 +154,6 @@ async function actualizarStock(id, dto) {
   }
 
   const varianteId = Number(id);
-  const varianteActual = await variantesRepository.findById(varianteId);
-
-  if (!varianteActual) {
-    logger.warn(`Actualizacion de stock rechazada: variante ${varianteId} no encontrada`);
-    throw new AppError("Variante no encontrada", 404);
-  }
-
   const nuevoStock = Number(dto.stock);
   if (Number.isNaN(nuevoStock) || nuevoStock < 0) {
     logger.warn(
@@ -161,9 +162,16 @@ async function actualizarStock(id, dto) {
     throw new AppError("El stock no puede quedar negativo");
   }
 
-  const variante = await variantesRepository.updateVariante(varianteId, {
-    stock: nuevoStock,
-  });
+  const { variante } = await conAuditoria("Productos", "Stock actualizado",
+    async (tx) => {
+      // La venta o compra concurrente no debe alterar el stock entre la lectura y la escritura.
+      const [anterior] = await variantesRepository.lockStock(tx, varianteId);
+      if (!anterior) throw new AppError("Variante no encontrada", 404);
+      const variante = await variantesRepository.updateVariante(varianteId, { stock: nuevoStock }, tx);
+      return { variante, anterior };
+    },
+    ({ variante, anterior }) => `${detalleVariante(variante, anterior.producto)} · ${anterior.stock} → ${variante.stock} un.`,
+  );
 
   logger.info(
     `Stock actualizado correctamente para variante ${varianteId}. Nuevo stock: ${nuevoStock}`,
@@ -210,11 +218,14 @@ async function actualizarVariante(id, dto) {
     throw new AppError("Ya existe una variante activa con ese nombre para este producto");
   }
 
-  const variante = await variantesRepository.updateVariante(varianteId, {
-    nombre,
-    stockMinimo: dto.stockMinimo != null ? Number(dto.stockMinimo) : undefined,
-    productoId,
-  });
+  const variante = await conAuditoria("Productos", "Variante actualizada",
+    (tx) => variantesRepository.updateVariante(varianteId, {
+      nombre,
+      stockMinimo: dto.stockMinimo != null ? Number(dto.stockMinimo) : undefined,
+      productoId,
+    }, tx),
+    (actualizada) => `${detalleVariante(actualizada)} · Stock mínimo ${actualizada.stockMinimo ?? "sin definir"}`,
+  );
 
   logger.info(`Variante ${id} actualizada correctamente`);
 
@@ -235,7 +246,10 @@ async function eliminarVariante(id) {
     throw new AppError("Variante no encontrada", 404);
   }
 
-  const variante = await variantesRepository.softDeleteVariante(varianteId);
+  const variante = await conAuditoria("Productos", "Variante eliminada",
+    (tx) => variantesRepository.softDeleteVariante(varianteId, tx),
+    (eliminada) => `${detalleVariante(eliminada)} · Stock ${eliminada.stock}`,
+  );
 
   logger.info(`Variante ${varianteId} eliminada logicamente`);
 

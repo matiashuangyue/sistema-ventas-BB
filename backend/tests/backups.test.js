@@ -37,7 +37,9 @@ function simularModulo(ruta, exports) {
 
 const leerDatos = mock.fn(async () => structuredClone(datos));
 const reemplazarDatos = mock.fn(async () => {});
+const registrar = mock.fn(async () => {});
 simularModulo("../src/lib/prisma", {
+  auditoria: { create: registrar },
   usuario: { findUnique: async ({ where }) => datos.Usuario.find(({ id }) => id === where.id) },
 });
 simularModulo("../src/modules/backups/repositories/backups.repository", { leerDatos, reemplazarDatos });
@@ -53,6 +55,7 @@ after(() => new Promise((resolve) => servidor.close(resolve)));
 beforeEach(() => {
   leerDatos.mock.resetCalls();
   reemplazarDatos.mock.resetCalls();
+  registrar.mock.resetCalls();
 });
 
 function solicitar(ruta, { usuario = admin, archivo, headers } = {}) {
@@ -82,9 +85,10 @@ async function verificar(archivo) {
   return res.json();
 }
 
-test("la copia incluye todos los modelos y se carga en orden de dependencias", () => {
+test("la copia incluye los datos operativos en orden de dependencias y deja la auditoría intacta", () => {
   const modelos = Prisma.dmmf.datamodel.models;
-  assert.deepEqual([...tablas].sort(), modelos.map(({ name }) => name).sort());
+  assert.deepEqual(modelos.filter(({ name }) => !tablas.includes(name)).map(({ name }) => name), ["Auditoria"]);
+  assert.deepEqual([...tablas, "Auditoria"].sort(), modelos.map(({ name }) => name).sort());
   for (const modelo of modelos) {
     for (const campo of modelo.fields.filter((f) => f.relationFromFields?.length)) {
       assert.ok(tablas.indexOf(campo.type) < tablas.indexOf(modelo.name), `${modelo.name} depende de ${campo.type}`);
@@ -106,6 +110,10 @@ test("las tres operaciones requieren una sesión con rol actual de administrador
 
 test("la copia protege los datos y la verificación solo muestra fecha, cantidades y huella", async () => {
   const archivo = await descargar();
+  assert.equal(registrar.mock.callCount(), 1);
+  const [evento] = registrar.mock.calls[0].arguments;
+  assert.equal(evento.data.usuarioId, admin.id);
+  assert.equal(evento.data.accion, "Copia generada");
   assert.equal(archivo.includes(admin.password), false);
   assert.equal(archivo.includes(datos.Cliente[0].nombre), false);
   const resumen = await verificar(archivo);

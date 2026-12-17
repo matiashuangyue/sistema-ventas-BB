@@ -35,8 +35,8 @@ function findByEmail(email) {
   });
 }
 
-function createUsuario(data, clienteIds) {
-  return prisma.usuario.create({
+function createUsuario(data, clienteIds, tx) {
+  return tx.usuario.create({
     data: {
       ...data,
       ...(clienteIds?.length && {
@@ -62,8 +62,8 @@ function findVendedores() {
   });
 }
 
-function updatePermisosVendedor(id, permisos, clienteIds) {
-  return prisma.usuario.update({
+function updatePermisosVendedor(id, permisos, clienteIds, tx) {
+  return tx.usuario.update({
     where: { id, rol: "vendedor" },
     data: {
       permisos,
@@ -80,8 +80,8 @@ function updatePermisosVendedor(id, permisos, clienteIds) {
   });
 }
 
-function updateAccesoVendedor(id, datos) {
-  return prisma.usuario.update({
+function updateAccesoVendedor(id, datos, tx) {
+  return tx.usuario.update({
     where: { id, rol: "vendedor" },
     data: { ...datos, versionSesion: { increment: 1 } },
     select: camposVendedor,
@@ -105,7 +105,7 @@ async function findVendedorParaEliminar(tx, id) {
 function deleteVendedor(tx, id) {
   return tx.usuario.delete({
     where: { id, rol: "vendedor" },
-    select: { id: true },
+    select: { id: true, username: true },
   });
 }
 

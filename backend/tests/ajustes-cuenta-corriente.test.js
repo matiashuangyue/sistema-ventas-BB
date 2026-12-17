@@ -55,6 +55,9 @@ function clienteCompleto(id, consulta) {
 }
 
 const prismaDoble = {
+  auditoria: {
+    async create({ data }) { estado.eventos.push(data); },
+  },
   async $transaction(callback) {
     const anterior = structuredClone(estado);
     try { return await callback(prismaDoble); }
@@ -149,6 +152,7 @@ beforeEach(() => {
   fallarCobro = null;
   fallarAjuste = false;
   estado = {
+    eventos: [],
     clientes: [{ id: 4, nombre: "Cliente prueba" }, { id: 5, nombre: "Sin movimientos" }],
     asignaciones: [{ clienteId: 4, usuarioId: 10 }, { clienteId: 5, usuarioId: 13 }],
     ventas: [venta(20, 100, "2026-10-20T15:00:00Z")],
@@ -347,6 +351,10 @@ test("HTTP permite ajustes y cobros al administrador e identifica al autor de la
   assert.equal(estado.cobros.length, 1);
   assert.equal(estado.cobros[0].clienteId, 4);
   assert.equal(estado.cobros[0].ventaId, 20);
+  assert.deepEqual(estado.eventos.map(({ usuarioId, accion }) => [usuarioId, accion]), [
+    [9, "Ajuste de cuenta corriente"], [9, "Cobro de cuenta corriente"],
+  ]);
+  assert.doesNotMatch(JSON.stringify(estado.eventos), /Saldo anterior/);
 });
 
 test("HTTP limita resúmenes, pagos y cobros diarios a ventas propias de clientes asignados", async (t) => {
@@ -383,6 +391,9 @@ test("HTTP limita resúmenes, pagos y cobros diarios a ventas propias de cliente
     ventaId: 20, monto: 70, formaPago: "TRANSFERENCIA",
   }, authorization);
   assert.equal(porVenta.status, 200);
+  assert.deepEqual(estado.eventos.map(({ usuarioId, accion }) => [usuarioId, accion]), [
+    [10, "Cobro de cuenta corriente"], [10, "Cobro de venta"],
+  ]);
   assert.deepEqual(estado.ventas.slice(1), otrasVentas);
   assert.deepEqual(estado.cobros.slice(-2).map(({ ventaId }) => ventaId), [20, 20]);
   const cuenta = await request("/cobranzas/clientes/4/cuenta-corriente", undefined, authorization);

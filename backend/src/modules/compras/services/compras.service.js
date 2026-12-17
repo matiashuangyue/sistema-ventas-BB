@@ -1,5 +1,6 @@
 const AppError = require("../../../shared/errors/app-error");
 const logger = require("../../../shared/logger/logger");
+const { registrarEvento, importe } = require("../../auditoria/services/registro");
 const comprasRepository = require("../repositories/compras.repository");
 
 function agruparCantidadesPorVariante(items) {
@@ -105,6 +106,15 @@ async function crearCompra(dto) {
       tx,
       agruparCantidadesPorVariante(items),
     );
+
+    const unidades = items.reduce((suma, item) => suma + item.cantidad, 0);
+    const detalle = [
+      `Compra #${nuevaCompra.id}`,
+      nuevaCompra.proveedor,
+      `${unidades} ${unidades === 1 ? "unidad" : "unidades"}`,
+      `Total ${importe(total)}`,
+    ].filter(Boolean).join(" · ");
+    await registrarEvento(tx, "Compras", "Compra registrada", detalle);
 
     return comprasRepository.findCompraById(tx, nuevaCompra.id);
   }, { timeout: 30000 });
