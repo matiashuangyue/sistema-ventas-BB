@@ -12,6 +12,7 @@
   z-index: 1000;
   display: flex;
   width: min(320px, 86vw);
+  overflow-y: auto;
   flex-direction: column;
   gap: 8px;
   border-right: 1px solid var(--border);

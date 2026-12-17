@@ -6,6 +6,7 @@ import { getToken, getUser, logout } from "./services/auth";
 import {
   Clientes,
   Cobranzas,
+  CopiasSeguridad,
   HistorialVentas,
   Login,
   Productos,
@@ -23,6 +24,7 @@ const sections = [
   { key: "clientes", label: "Clientes", labelVendedor: "Mis clientes", Componente: Clientes, permiso: "clientes" },
   { key: "reportes", label: "Reportes", Componente: Reportes, rol: "admin" },
   { key: "vendedores", label: "Vendedores y permisos", Componente: Vendedores, rol: "admin" },
+  { key: "copias", label: "Copias de seguridad", Componente: CopiasSeguridad, rol: "admin" },
 ];
 
 function App() {
@@ -30,6 +32,7 @@ function App() {
   const [cargandoSesion, setCargandoSesion] = useState(() => Boolean(getToken()));
   const [activeSection, setActiveSection] = useState(null);
   const [clienteCuentaId, setClienteCuentaId] = useState(null);
+  const [copiaRestaurada, setCopiaRestaurada] = useState(false);
   const esAdmin = usuario?.rol === "admin";
   const esVendedor = usuario?.rol === "vendedor";
   const permite = (permiso) => esAdmin || usuario?.permisos?.[permiso] === true;
@@ -124,7 +127,15 @@ function App() {
   }
 
   if (!usuario) {
-    return <Login onLogin={() => setUsuario(getUser())} />;
+    return (
+      <Login
+        copiaRestaurada={copiaRestaurada}
+        onLogin={() => {
+          setCopiaRestaurada(false);
+          setUsuario(getUser());
+        }}
+      />
+    );
   }
 
   return (
@@ -147,6 +158,10 @@ function App() {
           usuarioId={usuario.id}
           onAbrirCuentaCorriente={permite("cobranzas") ? abrirCuentaCorriente : undefined}
           onNuevaVenta={() => navegar("ventas")}
+          onCopiaRestaurada={() => {
+            cerrarSesion();
+            setCopiaRestaurada(true);
+          }}
           clienteInicialId={clienteCuentaId}
           onVolverVenta={clienteCuentaId != null ? () => navegar("ventas") : undefined}
         />

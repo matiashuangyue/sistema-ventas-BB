@@ -26,6 +26,7 @@ async function authMiddleware(req, res, next) {
   if (!usuario) return res.status(401).json({ error: "No autorizado" });
 
   req.user = usuario;
+  req.versionSesion = versionSesion ?? 0;
   next();
 }
 

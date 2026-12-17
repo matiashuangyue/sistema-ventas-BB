@@ -1,6 +1,7 @@
 export { Login, Signup, Vendedores } from "./auth";
 export { Clientes } from "./clientes";
 export { Cobranzas } from "./cobranzas";
+export { CopiasSeguridad } from "./copias";
 export { Compras } from "./compras";
 export { Dashboard } from "./dashboard";
 export { HistorialVentas } from "./historial-ventas";

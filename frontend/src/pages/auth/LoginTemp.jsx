@@ -5,7 +5,7 @@ import LoadingContent from "../../components/LoadingContent";
 import Signup from "./Signup";
 import styles from "./Auth.module.css";
 
-export default function Login({ onLogin }) {
+export default function Login({ onLogin, copiaRestaurada }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -40,6 +40,12 @@ export default function Login({ onLogin }) {
           <p className={styles.subtitle}>Ingresa al sistema de gestion</p>
         </div>
 
+        {copiaRestaurada && (
+          <p className={styles.successBox} role="status">
+            Se restauró la copia y se cerraron todas las sesiones. Ingresá con el usuario y la contraseña
+            que tenías cuando se creó la copia.
+          </p>
+        )}
         <form className={styles.form} onSubmit={handleLogin}>
           <div className={styles.inputGroup}>
             <label className={styles.label}>Usuario</label>

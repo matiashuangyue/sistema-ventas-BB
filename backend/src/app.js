@@ -4,6 +4,7 @@ const cors = require("cors");
 const authMiddleware = require("./middlewares/auth.middleware");
 const { adminOVendedor, requierePermiso, soloAdmin } = require("./middlewares/access.middleware");
 const authController = require("./modules/auth/controllers/auth.controller");
+const backupsController = require("./modules/backups/controllers/backups.controller");
 const clientesController = require("./modules/clientes/controllers/clientes.controller");
 const cobranzasController = require("./modules/cobranzas/controllers/cobranzas.controller");
 const comprasController = require("./modules/compras/controllers/compras.controller");
@@ -27,6 +28,7 @@ function createApp() {
   app.use("/auth", authController);
 
   app.use(authMiddleware, adminOVendedor);
+  app.use("/backups", soloAdmin, backupsController);
   app.use("/clientes", clientesController);
   app.use("/cobranzas", requierePermiso("cobranzas"), cobranzasController);
   app.use("/compras", requierePermiso("productos"), comprasController);

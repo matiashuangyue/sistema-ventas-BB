@@ -1,0 +1,167 @@
+.pagina,
+.opciones,
+.panel,
+.dialogo form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.pagina {
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.pagina :is(h2, h3, p, dl, dd) {
+  margin: 0;
+}
+
+.pagina h2 {
+  font-size: 20px;
+}
+
+.pagina h3 {
+  font-size: 17px;
+}
+
+.pagina p {
+  color: var(--text-soft);
+}
+
+.opciones {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 315px), 1fr));
+}
+
+.panel,
+.dialogo {
+  padding: 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  color: var(--text);
+}
+
+.opciones .panel {
+  grid-template-rows: auto 1fr auto;
+}
+
+.acciones {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.pagina button {
+  justify-self: start;
+  min-height: 44px;
+  padding: 10px 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 650;
+}
+
+.pagina button:hover:not(:disabled) {
+  background: var(--surface-selected);
+  border-color: var(--primary);
+}
+
+.pagina .primario,
+.pagina .peligro {
+  color: var(--text-inverse);
+  background: #2563eb;
+  border-color: transparent;
+}
+
+.pagina .primario:hover:not(:disabled) {
+  background: #1d4ed8;
+  border-color: transparent;
+}
+
+.pagina .peligro {
+  background: #b91c1c;
+}
+
+.pagina .peligro:hover:not(:disabled) {
+  background: #991b1b;
+  border-color: transparent;
+}
+
+.resumen {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  padding: 16px;
+  border-radius: var(--radius-md);
+  background: var(--surface-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.resumen dt {
+  font-size: 13px;
+  color: var(--text-soft);
+}
+
+.resumen dd {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.dialogo {
+  width: min(480px, 94vw);
+  max-height: 94dvh;
+  box-shadow: var(--shadow-lg);
+}
+
+.dialogo::backdrop {
+  background: rgba(15, 23, 42, 0.48);
+}
+
+.dialogo input {
+  width: 100%;
+  margin-top: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 10px;
+  font-size: 16px;
+}
+
+.error,
+.aviso,
+.exito {
+  background: var(--surface-danger);
+  border: 1px solid var(--border-danger);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+}
+
+.pagina .error,
+.aviso strong {
+  color: var(--danger-hover);
+}
+
+.exito {
+  background: var(--surface-success);
+  border-color: var(--border-success);
+}
+
+@media (max-width: 600px) {
+  .pagina button {
+    width: 100%;
+  }
+
+  .panel,
+  .dialogo {
+    padding: 14px;
+  }
+
+  .resumen {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 12px;
+    gap: 12px;
+  }
+}
